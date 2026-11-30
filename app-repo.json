@@ -14,25 +14,25 @@
       "tintColor": "c8873a",
       "versions": [
         {
-          "version": "4.4.0",
-          "date": "2026-11-30T12:40:24Z",
-          "size": 16016723,
-          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.0/SEUsign.ipa"
+          "version": "4.4.1",
+          "date": "2026-11-30T13:56:59Z",
+          "size": 16016839,
+          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.1/SEUsign.ipa"
         }
       ],
       "appPermissions": {},
       "screenshotURLs": [],
-      "version": "4.4.0",
-      "versionDate": "2026-11-30T12:40:24Z",
-      "size": 16016723,
-      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.0/SEUsign.ipa"
+      "version": "4.4.1",
+      "versionDate": "2026-11-30T13:56:59Z",
+      "size": 16016839,
+      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.1/SEUsign.ipa"
     }
   ],
   "news": [
     {
-      "title": "SEUsign 4.4.0",
-      "identifier": "seusign-440",
-      "caption": "Installing works again. SEUsign now starts on Semi Local: the app is still served from your device, but iOS gets the install manifest from an HTTPS host and the install is started from a Safari page, which is how iOS 18 and later let a sideloaded app install. The Ready screen no longer waits silently: if iOS never asks for the app, it says so and offers Try Again or Semi Local. Fully Local now signs its own local certificate instead of the *.backloop.dev certificate Apple revoked, with a one-time trust guide, and it is optional.",
+      "title": "SEUsign 4.4.1",
+      "identifier": "seusign-441",
+      "caption": "Installing works again. SEUsign now starts on Semi Local: the app is still served from your device, but iOS gets the install manifest from an HTTPS host and the install starts from a Safari page, which is how iOS 18 and later let a sideloaded app install. The Ready screen also stops sitting silently: if iOS never asks for the app it says so after 15 seconds and offers Try Again or Semi Local, and if the download stalls it explains why after 90. Fully Local now signs its own local certificate instead of the revoked *.backloop.dev one and is refused with a plain explanation on iOS 18 and later, where iOS no longer lets a sideloaded app start a local install.",
       "tintColor": "C8873A",
       "date": "2026-11-30",
       "notify": true
