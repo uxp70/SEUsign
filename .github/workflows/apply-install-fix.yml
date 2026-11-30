@@ -19,8 +19,15 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL https://paste.c-net.org/FloozyGertrude -o /tmp/change.b64
-          base64 -d /tmp/change.b64 | gunzip > /tmp/change.patch
-          echo "f447120e8b40471d26e0c7d9943cef3a5d62a564485785213eed02e2912d0f35  /tmp/change.patch" | sha256sum -c -
+          python3 - <<'PY'
+          import base64, gzip, hashlib
+          raw = open('/tmp/change.b64', 'rb').read()
+          patch = gzip.decompress(base64.b64decode(raw))
+          digest = hashlib.sha256(patch).hexdigest()
+          assert digest == 'f447120e8b40471d26e0c7d9943cef3a5d62a564485785213eed02e2912d0f35', digest
+          open('/tmp/change.patch', 'wb').write(patch)
+          print('patch', len(patch), digest)
+          PY
           git apply --whitespace=nowarn /tmp/change.patch
 
       - name: Prepare Xcode
