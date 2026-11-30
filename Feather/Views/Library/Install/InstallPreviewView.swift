@@ -19,6 +19,7 @@ struct InstallPreviewView: View {
 	@AppStorage("SEUsign.serverMethod") private var _serverMethod: Int = 0
 	@State private var _isWebviewPresenting = false
 	@State private var progressTask: Task<Void, Never>?
+	@State private var _stallTask: Task<Void, Never>?
 	
 	var app: AppInfoPresentable
 	@StateObject var viewModel: InstallerStatusViewModel
@@ -79,16 +80,7 @@ struct InstallPreviewView: View {
 					}
 				}
 				
-				switch newStatus {
-				case .completed, .broken(_):
-					progressTask?.cancel()
-					progressTask = nil
-					#if !targetEnvironment(macCatalyst)
-					BackgroundAudioManager.shared.stop()
-					#endif
-				default:
-					break
-				}
+				_watchForStall(newStatus)
 			}
 		}
 		.onAppear(perform: _install)
@@ -102,6 +94,8 @@ struct InstallPreviewView: View {
 		.onDisappear {
 			progressTask?.cancel()
 			progressTask = nil
+			_stallTask?.cancel()
+			_stallTask = nil
 			
 			#if !targetEnvironment(macCatalyst)
 			BackgroundAudioManager.shared.stop()
@@ -143,7 +137,28 @@ struct InstallPreviewView: View {
 			)
 			return
 		}
-				
+		
+		// Fully Local serves the manifest over HTTPS from this device. iOS
+		// only accepts that once the local certificate is trusted, and
+		// without checking first the screen just sits on Ready.
+		guard !isSharing, _installationMethod == 0, _serverMethod == 0 else {
+			_startInstall()
+			return
+		}
+		
+		Task.detached(priority: .userInitiated) {
+			let trusted = LocalCertificateAuthority.isTrusted()
+			await MainActor.run {
+				if trusted {
+					_startInstall()
+				} else {
+					_showUntrustedCertificate()
+				}
+			}
+		}
+	}
+	
+	private func _startInstall() {
 		Task.detached {
 			do {
 				let handler = await ArchiveHandler(app: app, viewModel: viewModel)
@@ -205,6 +220,71 @@ struct InstallPreviewView: View {
 		}
 	}
 	
+	/// iOS takes over after the install link opens. If it comes back without
+	/// asking for the manifest, nothing on this screen would ever change, so
+	/// say what happened instead of leaving it on Ready forever.
+	private func _watchForStall(_ status: InstallerStatusViewModel.InstallerStatus) {
+		_stallTask?.cancel()
+		_stallTask = nil
+		
+		guard _installationMethod == 0 else { return }
+		guard case .ready = status else { return }
+		
+		_stallTask = Task { @MainActor in
+			var activeSeconds = 0
+			while activeSeconds < 15 {
+				try? await Task.sleep(nanoseconds: 1_000_000_000)
+				if Task.isCancelled { return }
+				if case .ready = viewModel.status, UIApplication.shared.applicationState == .active {
+					activeSeconds += 1
+				}
+			}
+			
+			guard !Task.isCancelled else { return }
+			_showInstallNotStarting()
+		}
+	}
+	
+	private func _showUntrustedCertificate() {
+		UIAlertController.showAlert(
+			title: .localized("Local Certificate Not Trusted"),
+			message: .localized("Fully Local installs need SEUsign’s own certificate, and iOS does not trust it yet. Install the certificate profile, turn on full trust for “SEUsign Local CA” in Settings › General › About › Certificate Trust Settings, then install again. You can also switch Server Type to Semi Local in Installation settings."),
+			actions: [
+				UIAlertAction(title: .localized("Cancel"), style: .cancel) { _ in dismiss() },
+				UIAlertAction(title: .localized("Install Certificate Profile"), style: .default) { _ in
+					dismiss()
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+						try? LocalCertificateAuthority.openProfile()
+					}
+				}
+			]
+		)
+	}
+	
+	private func _showInstallNotStarting() {
+		var actions: [UIAlertAction] = [
+			UIAlertAction(title: .localized("Cancel"), style: .cancel) { _ in dismiss() }
+		]
+		
+		if _serverMethod == 0 {
+			actions.insert(
+				UIAlertAction(title: .localized("Install Certificate Profile"), style: .default) { _ in
+					dismiss()
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+						try? LocalCertificateAuthority.openProfile()
+					}
+				},
+				at: 0
+			)
+		}
+		
+		UIAlertController.showAlert(
+			title: .localized("Install Did Not Start"),
+			message: .localized("The app is packaged and ready, but iOS never asked for it. The install prompt may have been dismissed, or the device could not reach the local install server. Try again, or switch Server Type to Semi Local in Installation settings."),
+			actions: actions
+		)
+	}
+
 	private func startInstallProgressPolling(
 		bundleID: String,
 		viewModel: InstallerStatusViewModel

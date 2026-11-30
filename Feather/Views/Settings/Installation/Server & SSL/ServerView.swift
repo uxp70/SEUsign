@@ -48,12 +48,12 @@ extension ServerView {
 
 // MARK: - View
 struct ServerView: View {
+	@Environment(\.scenePhase) private var _scenePhase
 	@AppStorage("SEUsign.ipFix") private var _ipFix: Bool = false
 	@AppStorage("SEUsign.serverMethod") private var _serverMethod: Int = 0
+	@State private var _isCertificateTrusted: Bool?
+	@State private var _isGuidePresenting = false
 	private let _serverMethods: [String] = [.localized("Fully Local"), .localized("Semi Local")]
-	
-	private let _dataService = NBFetchService()
-	private let _serverPackUrl = "https://backloop.dev/pack.json"
 	
 	// MARK: Body
 	var body: some View {
@@ -68,27 +68,58 @@ struct ServerView: View {
 					.disabled(_serverMethod != 1)
 			}
 			
-			Section {
-				Button(.localized("Update SSL Certificates"), systemImage: "arrow.down.doc") {
-					FR.downloadSSLCertificates(from: _serverPackUrl) { success in
-						if success {
-							DispatchQueue.main.async {
-								UIAlertController.showAlertWithOk(
-									title: .localized("SSL Certificates"),
-									message: .localized("Certificates updated successfully.")
-								)
-							}
+			if _serverMethod == 0 {
+				Section {
+					LabeledContent {
+						if let trusted = _isCertificateTrusted {
+							Text(trusted ? .localized("Trusted") : .localized("Not Trusted"))
+								.foregroundStyle(trusted ? .green : .secondary)
 						} else {
-							DispatchQueue.main.async {
-								UIAlertController.showAlertWithOk(
-									title: .localized("SSL Certificates"),
-									message: .localized("Failed to download, check your internet connection and try again.")
-								)
-							}
+							ProgressView()
 						}
+					} label: {
+						Label(.localized("Local Certificate"), systemImage: "checkmark.shield")
 					}
+					
+					Button {
+						do {
+							try LocalCertificateAuthority.openProfile()
+						} catch {
+							UIAlertController.showAlertWithOk(
+								title: .localized("Local Certificate"),
+								message: error.localizedDescription
+							)
+						}
+					} label: {
+						Label(.localized("Install Certificate Profile"), systemImage: "arrow.down.doc")
+					}
+					
+					Button {
+						_isGuidePresenting = true
+					} label: {
+						Label(.localized("Certificate Setup Guide"), systemImage: "questionmark.circle")
+					}
+					.fullScreenCover(isPresented: $_isGuidePresenting) {
+						LocalCertificateNoticeView()
+					}
+				} footer: {
+					Text(.localized("Fully Local installs need SEUsign’s own certificate, which only works for this device’s local server. Install the profile, then turn on full trust for “SEUsign Local CA” in Settings › General › About › Certificate Trust Settings. Until then, iOS will not start an install."))
 				}
 			}
 		}
+		.task(id: _serverMethod) {
+			await _checkTrust()
+		}
+		.onChange(of: _scenePhase) { phase in
+			guard phase == .active else { return }
+			Task { await _checkTrust() }
+		}
+	}
+	
+	private func _checkTrust() async {
+		guard _serverMethod == 0 else { return }
+		_isCertificateTrusted = await Task.detached(priority: .userInitiated) {
+			LocalCertificateAuthority.isTrusted()
+		}.value
 	}
 }

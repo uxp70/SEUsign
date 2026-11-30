@@ -38,12 +38,20 @@ extension ServerInstaller {
 		return comps.url!
 	}
 	
+	/// Semi Local hands iOS an HTTPS manifest from a public host, while the
+	/// package itself still comes from this device over the local network.
 	var externalServerLink: String {
-		let baseUrl = "https://api.palera.in/genPlist?bundleid=\(app.identifier!)&name=\(app.name!)&version=\(app.version!)&fetchurl=\(self.payloadEndpoint.absoluteString)"
-		let encodedBaseUrl = baseUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
-		let finalEncodedUrl = encodedBaseUrl.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
-		
-		return finalEncodedUrl
+		var comps = URLComponents()
+		comps.scheme = "https"
+		comps.host = "api.palera.in"
+		comps.path = "/genPlist"
+		comps.queryItems = [
+			URLQueryItem(name: "bundleid", value: app.identifier ?? ""),
+			URLQueryItem(name: "name", value: app.name ?? ""),
+			URLQueryItem(name: "version", value: app.version ?? ""),
+			URLQueryItem(name: "fetchurl", value: payloadEndpoint.absoluteString),
+		]
+		return comps.url?.absoluteString ?? ""
 	}
 
 	var iTunesLink: String {
@@ -55,12 +63,15 @@ extension ServerInstaller {
 	}
 	
 	private func _iTunesLink(with url: String) -> String {
-		return "itms-services://?action=download-manifest&url=\(url)"
+		// The manifest address is a single query value, so its own query
+		// string has to be escaped or iOS stops reading at the first "&".
+		let escaped = url.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? url
+		return "itms-services://?action=download-manifest&url=\(escaped)"
 	}
 
 	var displayImageSmallEndpoint: URL {
 		var comps = URLComponents()
-		comps.scheme = "https"
+		comps.scheme = self.getServerMethod() == 1 ? "http" : "https"
 		comps.host = sni()
 		comps.path = "/app57x57.png"
 		comps.port = port
@@ -69,7 +80,7 @@ extension ServerInstaller {
 
 	var displayImageLargeEndpoint: URL {
 		var comps = URLComponents()
-		comps.scheme = "https"
+		comps.scheme = self.getServerMethod() == 1 ? "http" : "https"
 		comps.host = sni()
 		comps.path = "/app512x512.png"
 		comps.port = port
