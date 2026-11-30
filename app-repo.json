@@ -14,28 +14,36 @@
       "tintColor": "c8873a",
       "versions": [
         {
-          "version": "4.3.2",
-          "date": "2026-11-21T22:12:49Z",
-          "size": 14468965,
-          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.3.2/SEUsign.ipa"
+          "version": "4.4.0",
+          "date": "2026-11-30T12:40:24Z",
+          "size": 16016723,
+          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.0/SEUsign.ipa"
         }
       ],
       "appPermissions": {},
       "screenshotURLs": [],
-      "version": "4.3.2",
-      "versionDate": "2026-11-21T22:12:49Z",
-      "size": 14468965,
-      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.3.2/SEUsign.ipa"
+      "version": "4.4.0",
+      "versionDate": "2026-11-30T12:40:24Z",
+      "size": 16016723,
+      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.0/SEUsign.ipa"
     }
   ],
   "news": [
     {
+      "title": "SEUsign 4.4.0",
+      "identifier": "seusign-440",
+      "caption": "Installing works again. SEUsign now starts on Semi Local: the app is still served from your device, but iOS gets the install manifest from an HTTPS host and the install is started from a Safari page, which is how iOS 18 and later let a sideloaded app install. The Ready screen no longer waits silently: if iOS never asks for the app, it says so and offers Try Again or Semi Local. Fully Local now signs its own local certificate instead of the *.backloop.dev certificate Apple revoked, with a one-time trust guide, and it is optional.",
+      "tintColor": "C8873A",
+      "date": "2026-11-30",
+      "notify": true
+    },
+    {
       "title": "SEUsign 4.3.2",
       "identifier": "seusign-432",
-      "caption": "The app now adds the SEU community repository (DatOneFlareon/The-SEU-app-repo-for-the-gangalang) as a source on its own, so its apps arrive in Sources without pasting the URL. 4.3.0 briefly added the app source instead; that entry is removed once so the list matches. The source is added once only, and a failed fetch is retried next launch.",
+      "caption": "The app now adds the SEU community repository (DatOneFlareon/The-SEU-app-repo-for-the-gangalang) as a source on its own, so its apps arrive in Sources without pasting the URL.",
       "tintColor": "C8873A",
       "date": "2026-11-21",
-      "notify": true
+      "notify": false
     },
     {
       "title": "SEUsign 4.2.0",
@@ -43,7 +51,7 @@
       "caption": "Certificates from sideloading.net are now all selectable. The list opens on All, every row imports in one tap, and a revoked or expired certificate asks for confirmation first instead of being impossible to pick. Density and card shape now reshape the real lists: Library, Sources and source app rows draw on a shared card surface with row insets, icon sizes, spacing and corner radius driven by those settings, and the Appearance preview is the same real row.",
       "tintColor": "C8873A",
       "date": "2026-11-21",
-      "notify": true
+      "notify": false
     },
     {
       "title": "SEUsign 4.1.0",
@@ -51,20 +59,12 @@
       "caption": "Certificate uploads now ask first: remote verification and password recovery show a plain warning that the .p12 and its password go to sideloading.net before anything leaves your device. Density and card shape now change the Library and Sources lists, and a new Unable to Verify App screen explains Apple's developer trust check, tests ocsp.apple.com and ppq.apple.com, and opens VPN & Device Management. Certificates are also re-checked for revocation on every launch, so a revoked certificate is flagged before it signs anything.",
       "tintColor": "C8873A",
       "date": "2026-11-21",
-      "notify": true
+      "notify": false
     },
     {
       "title": "SEUsign 4.0.0",
       "identifier": "seusign-400",
       "caption": "Automatic certificates from sideloading.net: browse the published list, let the app pick the certificate with the longest validity, import it in one tap, verify a certificate remotely, or recover a .p12 password with the wordlist service. Plus new interface styles, density, card shape and background options.",
-      "tintColor": "C8873A",
-      "date": "2026-11-21",
-      "notify": true
-    },
-    {
-      "title": "SEUsign 3.1.0",
-      "identifier": "seusign-310",
-      "caption": "The app is now called SEUsign. Same seal mark on the icon, same on-device signer underneath.",
       "tintColor": "C8873A",
       "date": "2026-11-21",
       "notify": false
