@@ -42,7 +42,7 @@ To add a new language, open Xcode and use the interface to add/contribute to lan
 
 - [Samara (claration)](https://github.com/claration) - Original author of Feather
 - [idevice](https://github.com/jkcoxson/idevice) - Backend for builds, used for communication with `installd`.
-- [*.backloop.dev](https://backloop.dev/) - localhost with public CA signed SSL certificate
+- [*.backloop.dev](https://backloop.dev/) - loopback hostname; the public certificate it used to publish was revoked, and the local server now signs its own.
 - [Vapor](https://github.com/vapor/vapor) - A server-side Swift HTTP web framework.
 - [Zsign](https://github.com/zhlynn/zsign) - Allowing to sign on-device, reimplemented to work on other platforms such as iOS.
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer) - Fixes/some help

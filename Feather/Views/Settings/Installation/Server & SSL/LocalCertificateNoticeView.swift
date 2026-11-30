@@ -76,7 +76,7 @@ struct LocalCertificateNoticeView: View {
 						Label(.localized("Check Again"), systemImage: "arrow.clockwise")
 					}
 				} footer: {
-					Text(.localized("Install the profile, turn on full trust, then install the app again. If you would rather not trust a certificate, switch Server Type to Semi Local in Installation settings."))
+					Text(.localized("Install the profile, turn on full trust, then install the app again. If you would rather not trust a certificate, switch Server Type to Semi Local in Installation settings. On iOS 18 and later, iOS also requires entitlements a sideloaded build does not have, so Fully Local cannot start there at all."))
 				}
 			}
 			.toolbar {

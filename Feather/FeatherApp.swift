@@ -164,8 +164,26 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 		ResetView.clearWorkCache()
 		_addDefaultCertificates()
 		_addSEURepository()
+		_configureInstallDefaults()
 		_refreshCertificateRevocation()
 		return true
+	}
+
+	/// iOS 18 and later refuse the fully local install unless the app carries
+	/// entitlements a sideloaded build cannot have, so a fresh install (and
+	/// anyone upgrading from the broken 4.3.x) starts on Semi Local. It needs
+	/// no certificate: the install manifest comes from an HTTPS host and the
+	/// package still comes from this device.
+	private static let installDefaultsKey = "seusign.didSelectSemiLocalInstall.v1"
+
+	private func _configureInstallDefaults() {
+		guard UserDefaults.standard.bool(forKey: Self.installDefaultsKey) == false else {
+			return
+		}
+
+		UserDefaults.standard.set(1, forKey: "SEUsign.serverMethod")
+		UserDefaults.standard.set(true, forKey: "SEUsign.ipFix")
+		UserDefaults.standard.set(true, forKey: Self.installDefaultsKey)
 	}
 
 	/// The SEU community repository, added on first launch so its apps are

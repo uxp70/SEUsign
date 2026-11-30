@@ -4,7 +4,7 @@ PLATFORMS := iphoneos maccatalyst
 
 TMP := $(TMPDIR)/$(NAME)
 
-.PHONY: all clean deps $(PLATFORMS)
+.PHONY: all clean $(PLATFORMS)
 
 all: $(PLATFORMS)
 
@@ -13,14 +13,7 @@ clean:
 	rm -rf packages
 	rm -rf Payload
 
-# The local install server signs its own certificate on the device, so the
-# build no longer ships the revoked *.backloop.dev certificate.
-deps:
-	rm -rf deps || true
-	mkdir -p deps
-
-
-$(PLATFORMS): deps
+$(PLATFORMS):
 	rm -rf _build
 
 	@if [ "$@" = "iphoneos" ]; then \
@@ -42,7 +35,6 @@ $(PLATFORMS): deps
 	cp -R _build/Applications/*.app _build/Payload/SEUsign.app
 	chmod -R 0755 _build/Payload/SEUsign.app
 	codesign --force --sign - --timestamp=none _build/Payload/SEUsign.app
-	cp deps/* _build/Payload/SEUsign.app/ || true
 
 	mkdir -p packages
 

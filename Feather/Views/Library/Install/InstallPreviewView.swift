@@ -16,7 +16,8 @@ struct InstallPreviewView: View {
 
 	@AppStorage("SEUsign.useShareSheetForArchiving") private var _useShareSheet: Bool = false
 	@AppStorage("SEUsign.installationMethod") private var _installationMethod: Int = 0
-	@AppStorage("SEUsign.serverMethod") private var _serverMethod: Int = 0
+	@AppStorage("SEUsign.serverMethod") private var _serverMethod: Int = 1
+	@AppStorage("SEUsign.ipFix") private var _ipFix: Bool = true
 	@State private var _isWebviewPresenting = false
 	@State private var progressTask: Task<Void, Never>?
 	@State private var _stallTask: Task<Void, Never>?
@@ -228,15 +229,27 @@ struct InstallPreviewView: View {
 		_stallTask = nil
 		
 		guard _installationMethod == 0 else { return }
-		guard case .ready = status else { return }
+		
+		switch status {
+		case .ready, .sendingManifest:
+			break
+		default:
+			return
+		}
 		
 		_stallTask = Task { @MainActor in
 			var activeSeconds = 0
 			while activeSeconds < 15 {
 				try? await Task.sleep(nanoseconds: 1_000_000_000)
 				if Task.isCancelled { return }
-				if case .ready = viewModel.status, UIApplication.shared.applicationState == .active {
-					activeSeconds += 1
+				
+				switch viewModel.status {
+				case .ready, .sendingManifest:
+					if UIApplication.shared.applicationState == .active {
+						activeSeconds += 1
+					}
+				default:
+					return
 				}
 			}
 			
@@ -246,14 +259,24 @@ struct InstallPreviewView: View {
 	}
 	
 	private func _showUntrustedCertificate() {
+		viewModel.status = .broken(NSError(
+			domain: "SEUsign.localCertificate",
+			code: 1,
+			userInfo: [NSLocalizedDescriptionKey: String.localized("The local certificate is not trusted.")]
+		))
+		
 		UIAlertController.showAlert(
 			title: .localized("Local Certificate Not Trusted"),
-			message: .localized("Fully Local installs need SEUsign’s own certificate, and iOS does not trust it yet. Install the certificate profile, turn on full trust for “SEUsign Local CA” in Settings › General › About › Certificate Trust Settings, then install again. You can also switch Server Type to Semi Local in Installation settings."),
+			message: .localized("Fully Local installs need SEUsign’s own certificate, and iOS does not trust it yet. Install the certificate profile, turn on full trust for “SEUsign Local CA” in Settings › General › About › Certificate Trust Settings, then install again.\n\nSemi Local needs no certificate and works without this setup."),
 			actions: [
 				UIAlertAction(title: .localized("Cancel"), style: .cancel) { _ in dismiss() },
+				UIAlertAction(title: .localized("Use Semi Local"), style: .default) { _ in
+					_switchToSemiLocal()
+				},
 				UIAlertAction(title: .localized("Install Certificate Profile"), style: .default) { _ in
 					dismiss()
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+					Task { @MainActor in
+						try? await Task.sleep(nanoseconds: 600_000_000)
 						try? LocalCertificateAuthority.openProfile()
 					}
 				}
@@ -263,26 +286,51 @@ struct InstallPreviewView: View {
 	
 	private func _showInstallNotStarting() {
 		var actions: [UIAlertAction] = [
-			UIAlertAction(title: .localized("Cancel"), style: .cancel) { _ in dismiss() }
+			UIAlertAction(title: .localized("Cancel"), style: .cancel) { _ in dismiss() },
+			UIAlertAction(title: .localized("Try Again"), style: .default) { _ in
+				dismiss()
+				Task { @MainActor in
+					try? await Task.sleep(nanoseconds: 600_000_000)
+					UIAlertController.showAlertWithOk(
+						title: .localized("Install"),
+						message: .localized("Tap the app in Library again to install it.")
+					)
+				}
+			}
 		]
 		
 		if _serverMethod == 0 {
 			actions.insert(
-				UIAlertAction(title: .localized("Install Certificate Profile"), style: .default) { _ in
-					dismiss()
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-						try? LocalCertificateAuthority.openProfile()
-					}
+				UIAlertAction(title: .localized("Use Semi Local"), style: .default) { _ in
+					_switchToSemiLocal()
 				},
-				at: 0
+				at: 1
 			)
 		}
 		
 		UIAlertController.showAlert(
 			title: .localized("Install Did Not Start"),
-			message: .localized("The app is packaged and ready, but iOS never asked for it. The install prompt may have been dismissed, or the device could not reach the local install server. Try again, or switch Server Type to Semi Local in Installation settings."),
+			message: _serverMethod == 0
+				? .localized("The app is packaged and ready, but iOS never asked for it. On iOS 18 and later a sideloaded app cannot start a Fully Local install, because iOS requires entitlements this build does not have. Switch to Semi Local, which needs no certificate.")
+				: .localized("The app is packaged and ready, but iOS never asked for it. The install prompt may have been dismissed, or the device could not reach the install server. Try again."),
 			actions: actions
 		)
+	}
+	
+	/// The installer's server is configured once, when the sheet is created, so
+	/// changing the method here only takes effect on the next install.
+	private func _switchToSemiLocal() {
+		_serverMethod = 1
+		_ipFix = true
+		dismiss()
+		
+		Task { @MainActor in
+			try? await Task.sleep(nanoseconds: 700_000_000)
+			UIAlertController.showAlertWithOk(
+				title: .localized("Semi Local"),
+				message: .localized("Semi Local is selected. Tap the app in Library again to install it without a certificate.")
+			)
+		}
 	}
 
 	private func startInstallProgressPolling(
