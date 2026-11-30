@@ -24,14 +24,32 @@ class ServerInstaller: Identifiable, ObservableObject {
 	var app: AppInfoPresentable
 	@ObservedObject var viewModel: InstallerStatusViewModel
 	private var _server: Application?
+	/// Set when the local server could not start, so the install screen can
+	/// say why instead of opening a page that never answers.
+	private(set) var startupError: Error?
 
-	init(app: AppInfoPresentable, viewModel: InstallerStatusViewModel) throws {
+	var isStarted: Bool { _needsShutdown }
+
+	init(app: AppInfoPresentable, viewModel: InstallerStatusViewModel) {
 		self.app = app
 		self.viewModel = viewModel
-		try _setup()
-		try _configureRoutes()
-		try _server?.server.start()
-		_needsShutdown = true
+	}
+
+	/// Starts the local server. The install screen calls this after its method
+	/// and certificate gates, so a Fully Local install that cannot work on this
+	/// iOS version never creates a certificate first.
+	func start() throws {
+		do {
+			try _setup()
+			try _configureRoutes()
+			try _server?.server.start()
+			_needsShutdown = true
+		} catch {
+			startupError = error
+			_needsShutdown = false
+			_server?.shutdown()
+			throw error
+		}
 	}
 	
 	deinit {

@@ -177,6 +177,12 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 	private static let installDefaultsKey = "seusign.didSelectSemiLocalInstall.v1"
 
 	private func _configureInstallDefaults() {
+		// Anyone still on Fully Local cannot install on iOS 18 or later, so
+		// move them to the method that works there.
+		if #available(iOS 18.0, *), UserDefaults.standard.integer(forKey: "SEUsign.serverMethod") == 0 {
+			UserDefaults.standard.set(1, forKey: "SEUsign.serverMethod")
+		}
+
 		guard UserDefaults.standard.bool(forKey: Self.installDefaultsKey) == false else {
 			return
 		}

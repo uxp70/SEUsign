@@ -33,7 +33,7 @@ struct InstallPreviewView: View {
 		self.isSharing = isSharing
 		let viewModel = InstallerStatusViewModel(isIdevice: UserDefaults.standard.integer(forKey: "SEUsign.installationMethod") == 1)
 		self._viewModel = StateObject(wrappedValue: viewModel)
-		self._installer = StateObject(wrappedValue: try! ServerInstaller(app: app, viewModel: viewModel))
+		self._installer = StateObject(wrappedValue: ServerInstaller(app: app, viewModel: viewModel))
 	}
 	
 	// MARK: Body
@@ -57,6 +57,9 @@ struct InstallPreviewView: View {
 		.padding()
 		.sheet(isPresented: $_isWebviewPresenting) {
 			SafariRepresentableView(url: installer.pageEndpoint).ignoresSafeArea()
+		}
+		.onChange(of: _isWebviewPresenting) { presenting in
+			_webviewDismissed(presenting)
 		}
 		.onReceive(viewModel.$status) { newStatus in
 			if _installationMethod == 0 {
@@ -172,6 +175,18 @@ struct InstallPreviewView: View {
 	}
 	
 	private func _startInstall() {
+		// Nothing is served until the server is running, and the page below
+		// would open onto a dead port if it failed, so start it here.
+		if !isSharing && _installationMethod == 0 && !installer.isStarted {
+			do {
+				try installer.start()
+			} catch {
+				viewModel.status = .broken(error)
+				_showServerDidNotStart()
+				return
+			}
+		}
+		
 		Task.detached {
 			do {
 				let handler = await ArchiveHandler(app: app, viewModel: viewModel)
@@ -275,6 +290,57 @@ struct InstallPreviewView: View {
 			if case .sendingPayload = viewModel.status { payloadStalled = true }
 			_showInstallNotStarting(payloadStalled: payloadStalled)
 		}
+	}
+	
+	/// If the Safari sheet closes while iOS still has not asked for the
+	/// manifest, the install never started. Say so instead of sitting on Ready.
+	private func _webviewDismissed(_ presenting: Bool) {
+		guard !presenting, _installationMethod == 0, _serverMethod == 1 else { return }
+		switch viewModel.status {
+		case .ready, .sendingManifest:
+			break
+		default:
+			return
+		}
+		
+		_stallTask?.cancel()
+		_stallTask = Task { @MainActor in
+			try? await Task.sleep(nanoseconds: 8_000_000_000)
+			guard !Task.isCancelled else { return }
+			guard !_isWebviewPresenting, UIApplication.shared.applicationState == .active else { return }
+			switch viewModel.status {
+			case .ready, .sendingManifest:
+				_showInstallNotStarting(payloadStalled: false)
+			default:
+				return
+			}
+		}
+	}
+	
+	private func _showServerDidNotStart() {
+		var actions: [UIAlertAction] = [
+			UIAlertAction(title: .localized("Cancel"), style: .cancel) { _ in dismiss() },
+			UIAlertAction(title: .localized("Try Again"), style: .default) { _ in
+				_install()
+			}
+		]
+		
+		if _serverMethod == 0 {
+			actions.insert(UIAlertAction(title: .localized("Use Semi Local"), style: .default) { _ in
+				_switchToSemiLocal()
+			}, at: 1)
+		}
+		
+		var message = String.localized("SEUsign could not start the local server that serves the app, so iOS has nothing to download yet. Try again, and restart SEUsign if it keeps happening.")
+		if let error = installer.startupError {
+			message += "\n\n" + String(describing: error)
+		}
+		
+		UIAlertController.showAlert(
+			title: .localized("Install Server Did Not Start"),
+			message: message,
+			actions: actions
+		)
 	}
 	
 	private func _showUntrustedCertificate() {

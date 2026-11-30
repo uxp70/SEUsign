@@ -16,6 +16,12 @@ struct ServerView: View {
 	@State private var _isCertificateTrusted: Bool?
 	@State private var _isGuidePresenting = false
 	private let _serverMethods: [String] = [.localized("Fully Local"), .localized("Semi Local")]
+
+	/// iOS 18 and later refuse a fully local install from a sideloaded app.
+	private var _fullyLocalUnavailable: Bool {
+		if #available(iOS 18.0, *) { return true }
+		return false
+	}
 	
 	// MARK: Body
 	var body: some View {
@@ -32,6 +38,15 @@ struct ServerView: View {
 			
 			if _serverMethod == 0 {
 				Section {
+					if _fullyLocalUnavailable {
+						Label {
+							Text(.localized("Fully Local cannot start an install on iOS 18 or later. Switch to Semi Local: it needs no certificate."))
+						} icon: {
+							Image(systemName: "exclamationmark.triangle.fill")
+								.foregroundStyle(.orange)
+						}
+					}
+					
 					LabeledContent {
 						if let trusted = _isCertificateTrusted {
 							Text(trusted ? .localized("Trusted") : .localized("Not Trusted"))
@@ -55,6 +70,7 @@ struct ServerView: View {
 					} label: {
 						Label(.localized("Install Certificate Profile"), systemImage: "arrow.down.doc")
 					}
+					.disabled(_fullyLocalUnavailable)
 					
 					Button {
 						_isGuidePresenting = true
