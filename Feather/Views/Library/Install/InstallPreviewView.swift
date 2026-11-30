@@ -147,6 +147,18 @@ struct InstallPreviewView: View {
 			return
 		}
 		
+		// From iOS 18 on, a sideloaded app cannot open itms-services itself
+		// for a local manifest at all: no certificate makes that allowed.
+		if #available(iOS 18.0, *) {
+			viewModel.status = .broken(NSError(
+				domain: "SEUsign.installationMethod",
+				code: 2,
+				userInfo: [NSLocalizedDescriptionKey: String.localized("Fully Local cannot start an install on iOS 18 or later.")]
+			))
+			_showFullyLocalUnsupported()
+			return
+		}
+		
 		Task.detached(priority: .userInitiated) {
 			let trusted = LocalCertificateAuthority.isTrusted()
 			await MainActor.run {
@@ -230,22 +242,27 @@ struct InstallPreviewView: View {
 		
 		guard _installationMethod == 0 else { return }
 		
+		let limit: Int
 		switch status {
 		case .ready, .sendingManifest:
-			break
+			limit = 15
+		case .sendingPayload:
+			limit = 90
 		default:
 			return
 		}
 		
 		_stallTask = Task { @MainActor in
 			var activeSeconds = 0
-			while activeSeconds < 15 {
+			while activeSeconds < limit {
 				try? await Task.sleep(nanoseconds: 1_000_000_000)
 				if Task.isCancelled { return }
 				
 				switch viewModel.status {
-				case .ready, .sendingManifest:
-					if UIApplication.shared.applicationState == .active {
+				case .ready, .sendingManifest, .sendingPayload:
+					// The Safari sheet and the install prompt keep the user
+					// away from this screen, so only count time spent here.
+					if UIApplication.shared.applicationState == .active && !_isWebviewPresenting {
 						activeSeconds += 1
 					}
 				default:
@@ -254,7 +271,9 @@ struct InstallPreviewView: View {
 			}
 			
 			guard !Task.isCancelled else { return }
-			_showInstallNotStarting()
+			var payloadStalled = false
+			if case .sendingPayload = viewModel.status { payloadStalled = true }
+			_showInstallNotStarting(payloadStalled: payloadStalled)
 		}
 	}
 	
@@ -284,7 +303,20 @@ struct InstallPreviewView: View {
 		)
 	}
 	
-	private func _showInstallNotStarting() {
+	private func _showFullyLocalUnsupported() {
+		UIAlertController.showAlert(
+			title: .localized("Fully Local Is Not Available"),
+			message: .localized("On iOS 18 and later, iOS only lets an app start a local install when it carries entitlements this build does not have. Semi Local needs no certificate and works here: the app is still served from this device, and iOS gets only the install manifest from an HTTPS host."),
+			actions: [
+				UIAlertAction(title: .localized("Cancel"), style: .cancel) { _ in dismiss() },
+				UIAlertAction(title: .localized("Use Semi Local"), style: .default) { _ in
+					_switchToSemiLocal()
+				}
+			]
+		)
+	}
+	
+	private func _showInstallNotStarting(payloadStalled: Bool = false) {
 		var actions: [UIAlertAction] = [
 			UIAlertAction(title: .localized("Cancel"), style: .cancel) { _ in dismiss() },
 			UIAlertAction(title: .localized("Try Again"), style: .default) { _ in
@@ -310,9 +342,9 @@ struct InstallPreviewView: View {
 		
 		UIAlertController.showAlert(
 			title: .localized("Install Did Not Start"),
-			message: _serverMethod == 0
-				? .localized("The app is packaged and ready, but iOS never asked for it. On iOS 18 and later a sideloaded app cannot start a Fully Local install, because iOS requires entitlements this build does not have. Switch to Semi Local, which needs no certificate.")
-				: .localized("The app is packaged and ready, but iOS never asked for it. The install prompt may have been dismissed, or the device could not reach the install server. Try again."),
+			message: payloadStalled
+				? .localized("iOS started downloading the app but never finished. The install may have been cancelled, or SEUsign stopped while it was serving the app. Try again and keep SEUsign open until the install finishes.")
+				: .localized("The app is packaged and ready, but iOS never asked for it. The install prompt may have been dismissed, or the install server could not be reached. Try again."),
 			actions: actions
 		)
 	}
