@@ -53,7 +53,7 @@ enum FR {
 	) {
 		Task.detached {
 			do {
-				_ = try await signPackageFile(
+				_ = try await _signPackage(
 					app,
 					using: options,
 					icon: icon,
@@ -72,12 +72,37 @@ enum FR {
 	
 	/// Signs an app and returns the `Signed` library entry it created. The
 	/// self updater needs that entry to hand the result to the installer.
+	@MainActor
 	static func signPackageFile(
 		_ app: AppInfoPresentable,
 		using options: Options,
 		icon: UIImage?,
 		certificate: CertificatePair?
 	) async throws -> Signed {
+		let uuid = try await _signPackage(
+			app,
+			using: options,
+			icon: icon,
+			certificate: certificate
+		)
+
+		// The library belongs to the main context, so the self updater reads
+		// the entry here on the main actor. The completion API above does not
+		// depend on this lookup, so a successful signing is never reported as
+		// a failure.
+		guard let signed = Storage.shared.getSignedApp(uuid: uuid) else {
+			throw SigningFileHandlerError.appNotFound
+		}
+		return signed
+	}
+
+	/// The shared signing pass. Returns the UUID of the library entry it made.
+	private static func _signPackage(
+		_ app: AppInfoPresentable,
+		using options: Options,
+		icon: UIImage?,
+		certificate: CertificatePair?
+	) async throws -> String {
 		let handler = SigningHandler(app: app, options: options)
 		handler.appCertificate = certificate
 		handler.appIcon = icon
@@ -91,10 +116,7 @@ enum FR {
 			throw error
 		}
 		
-		guard let signed = Storage.shared.getSignedApp(uuid: handler.uuid) else {
-			throw SigningFileHandlerError.appNotFound
-		}
-		return signed
+		return handler.uuid
 	}
 	
 	static func handleCertificateFiles(

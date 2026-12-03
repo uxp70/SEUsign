@@ -31,7 +31,7 @@ struct InstallPreviewView: View {
 	@State var isSharing: Bool
 	/// The self updater installs a new copy of the running app on purpose, so
 	/// the "cannot update with itself" guard does not apply to it.
-	@State var isSelfUpdate: Bool
+	let isSelfUpdate: Bool
 	
 	init(app: AppInfoPresentable, isSharing: Bool = false, isSelfUpdate: Bool = false) {
 		self.app = app

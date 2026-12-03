@@ -18,15 +18,13 @@ import OSLog
 final class SelfUpdateManager: ObservableObject {
 	static let shared = SelfUpdateManager()
 
-	struct AvailableUpdate: Identifiable, Equatable {
-		var id: String { version }
+	struct AvailableUpdate {
 		let version: String
 		/// The bundle identifier the repository publishes, which is the
 		/// original SEUsign identifier even when this copy was signed with a
 		/// PPQ suffix.
 		let bundleIdentifier: String
 		let downloadURL: URL
-		let size: Int64?
 	}
 
 	enum Stage: Equatable {
@@ -36,10 +34,10 @@ final class SelfUpdateManager: ObservableObject {
 	}
 
 	/// Set when a newer version is published in the app's own repository.
-	@Published private(set) var availableUpdate: AvailableUpdate?
+	private(set) var availableUpdate: AvailableUpdate?
 	/// Set while the update is being downloaded and signed.
 	@Published private(set) var stage: Stage = .idle
-	@Published private(set) var isChecking = false
+	private(set) var isChecking = false
 	/// The signed update, handed to `InstallPreviewView` by the root view.
 	@Published var appToInstall: AnyApp?
 
@@ -50,6 +48,10 @@ final class SelfUpdateManager: ObservableObject {
 	/// protection carries a suffix on top of it.
 	private static let canonicalBundleIdentifier = "thewonderofyou.Feather"
 	private static let lastCheckKey = "seusign.selfUpdate.lastCheckDate"
+	/// The signed copy only exists so the installer can serve it. Its UUID
+	/// is remembered so the next launch can remove it instead of leaving a
+	/// fresh copy of the app in the Library after every update.
+	private static let pendingCleanupKey = "seusign.selfUpdate.pendingCleanupUUID"
 	private static let checkInterval: TimeInterval = 60 * 60 * 12
 
 	/// The releases are iOS packages; the Mac Catalyst build has its own zip
@@ -74,6 +76,8 @@ final class SelfUpdateManager: ObservableObject {
 	/// Checks at most once every 12 hours, so a normal launch does not hit
 	/// the network every time the app comes back to the foreground.
 	func checkIfNeeded() async {
+		_cleanUpPendingSignedCopy()
+
 		if
 			let lastCheck = UserDefaults.standard.object(forKey: Self.lastCheckKey) as? Date,
 			Date().timeIntervalSince(lastCheck) < Self.checkInterval
@@ -89,9 +93,15 @@ final class SelfUpdateManager: ObservableObject {
 		guard !isChecking, !_isInstalling, stage == .idle else { return }
 
 		isChecking = true
+		var didPrompt = false
 		defer {
 			isChecking = false
-			UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
+			// If an update was found but a sheet kept the prompt from
+			// appearing, leave the check unthrottled so returning to the app
+			// can ask again instead of waiting another 12 hours.
+			if didPrompt || availableUpdate == nil {
+				UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
+			}
 		}
 
 		guard
@@ -106,9 +116,14 @@ final class SelfUpdateManager: ObservableObject {
 		availableUpdate = AvailableUpdate(
 			version: release.version,
 			bundleIdentifier: Self.canonicalBundleIdentifier,
-			downloadURL: asset.browserDownloadURL,
-			size: asset.size
+			downloadURL: asset.browserDownloadURL
 		)
+		didPrompt = _presentUpdatePrompt()
+	}
+
+	/// Tries again when a check found an update but a sheet was in the way.
+	func presentPendingUpdatePrompt() {
+		guard availableUpdate != nil else { return }
 		_presentUpdatePrompt()
 	}
 
@@ -132,11 +147,28 @@ final class SelfUpdateManager: ObservableObject {
 		}
 	}
 
-	private func _presentUpdatePrompt() {
-		guard let update = availableUpdate else { return }
+	@discardableResult
+	private func _presentUpdatePrompt(attempt: Int = 0) -> Bool {
+		guard let update = availableUpdate else { return false }
+		guard UIApplication.shared.applicationState == .active else { return false }
+
+		// The install screen is a sheet on the root view. Presenting it while
+		// another sheet or alert is up would fail, and the signed copy would
+		// be left with no way to install, so wait for a clear screen.
+		guard _canPresentUpdatePrompt else {
+			guard attempt < 60 else { return false }
+			Task { @MainActor [weak self] in
+				try? await Task.sleep(nanoseconds: 1_000_000_000)
+				self?._presentUpdatePrompt(attempt: attempt + 1)
+			}
+			return false
+		}
 
 		let install = UIAlertAction(title: .localized("Install"), style: .default) { [weak self] _ in
 			Task { @MainActor in
+				// Let the alert finish dismissing; the install can present an
+				// alert of its own (a missing or expired certificate).
+				try? await Task.sleep(nanoseconds: 350_000_000)
 				await self?.install(update)
 			}
 		}
@@ -153,6 +185,24 @@ final class SelfUpdateManager: ObservableObject {
 			),
 			actions: [install, later]
 		)
+		return true
+	}
+
+	/// True when no sheet or alert is in front, so the root can present the
+	/// install sheet cleanly.
+	private var _canPresentUpdatePrompt: Bool {
+		if UIApplication.topViewController() is UIAlertController {
+			return false
+		}
+
+		guard
+			let root = UIApplication.shared.connectedScenes
+				.compactMap({ ($0 as? UIWindowScene)?.keyWindow })
+				.first?.rootViewController
+		else {
+			return true
+		}
+		return root.presentedViewController == nil
 	}
 
 	// MARK: - Installing
@@ -168,6 +218,12 @@ final class SelfUpdateManager: ObservableObject {
 
 		var downloadedIPA: URL?
 		var unsignedUUID: String?
+
+		defer {
+			_cleanUp(downloadedIPA: downloadedIPA, unsignedUUID: unsignedUUID)
+			stage = .idle
+			_isInstalling = false
+		}
 
 		do {
 			let ipa = try await _download(update.downloadURL)
@@ -189,17 +245,14 @@ final class SelfUpdateManager: ObservableObject {
 
 			try _verifyReplacement(with: signed)
 
-			_cleanUp(downloadedIPA: downloadedIPA, unsignedUUID: unsignedUUID)
-			stage = .idle
-			_isInstalling = false
+			_rememberSignedCopy(signed.uuid)
 			appToInstall = AnyApp(base: signed)
 		} catch {
-			_cleanUp(downloadedIPA: downloadedIPA, unsignedUUID: unsignedUUID)
-			stage = .idle
-			_isInstalling = false
-
 			let retry = UIAlertAction(title: .localized("Try Again"), style: .default) { [weak self] _ in
 				Task { @MainActor in
+					// Let the failure alert finish dismissing before a retry
+					// can present another one.
+					try? await Task.sleep(nanoseconds: 350_000_000)
 					await self?.install(update)
 				}
 			}
@@ -302,8 +355,9 @@ final class SelfUpdateManager: ObservableObject {
 
 	/// The certificate that signed the copy on this device is the only one
 	/// iOS accepts for an update. The app bundle's own provisioning profile
-	/// records it, so match that first, then fall back to the profile's team,
-	/// then to whichever certificate the user signs with.
+	/// records it, so match that first, then the profile's team. Only when
+	/// the profile cannot be read does it fall back to the selected
+	/// certificate.
 	private func _certificateForUpdate() -> CertificatePair? {
 		let certificates = Storage.shared.getAllCertificates()
 
@@ -312,44 +366,59 @@ final class SelfUpdateManager: ObservableObject {
 			return nil
 		}
 
-		let profile = _embeddedProfile()
-
-		let match: CertificatePair? = {
-			if let profile {
-				if let exact = certificates.first(where: {
-					Storage.shared.getProvisionFileDecoded(for: $0)?.UUID == profile.UUID
-				}) {
-					return exact
-				}
-
-				if
-					let team = profile.TeamIdentifier.first,
-					let sameTeam = certificates.first(where: {
-						Storage.shared.getProvisionFileDecoded(for: $0)?.TeamIdentifier.first == team
-					})
-				{
-					return sameTeam
-				}
-			}
-
-			let selected = UserDefaults.standard.integer(forKey: "seusign.selectedCert")
-			if certificates.indices.contains(selected) {
-				return certificates[selected]
-			}
-
-			return nil
-		}()
-
-		guard let match = match ?? certificates.first else {
-			_showNoCertificate()
-			return nil
+		// An expired exact match must not hide a valid certificate from the
+		// same team, so match among the usable certificates only.
+		let now = Date()
+		let usable = certificates.filter { certificate in
+			certificate.expiration.map { $0 > now } ?? true
 		}
 
-		if let expiration = match.expiration, expiration <= Date() {
+		guard !usable.isEmpty else {
 			UIAlertController.showAlertWithOk(
 				title: .localized("Certificate Expired"),
 				message: .localized("The certificate that would sign this update has expired, so iOS would refuse to install it. Import a valid certificate in Settings › Certificates and try again.")
 			)
+			return nil
+		}
+
+		let profile = _embeddedProfile()
+		let match: CertificatePair?
+
+		if let profile {
+			// The profile on the running copy names the certificate iOS will
+			// accept. Without it there is no point in downloading and signing
+			// an update iOS would refuse, so do not fall back to another team.
+			if let exact = usable.first(where: {
+				Storage.shared.getProvisionFileDecoded(for: $0)?.UUID == profile.UUID
+			}) {
+				match = exact
+			} else if
+				let team = profile.TeamIdentifier.first,
+				let sameTeam = usable.first(where: {
+					Storage.shared.getProvisionFileDecoded(for: $0)?.TeamIdentifier.first == team
+				})
+			{
+				match = sameTeam
+			} else {
+				match = nil
+			}
+		} else {
+			let selected = UserDefaults.standard.integer(forKey: "seusign.selectedCert")
+			if
+				certificates.indices.contains(selected),
+				let expiration = certificates[selected].expiration,
+				expiration <= now
+			{
+				match = usable.first
+			} else if certificates.indices.contains(selected) {
+				match = certificates[selected]
+			} else {
+				match = usable.first
+			}
+		}
+
+		guard let match else {
+			_showNoCertificate()
 			return nil
 		}
 
@@ -393,6 +462,37 @@ final class SelfUpdateManager: ObservableObject {
 		)
 	}
 
+	private func _rememberSignedCopy(_ uuid: String) {
+		let defaults = UserDefaults.standard
+
+		// A failed attempt can leave the previous signed copy behind. It has
+		// served its purpose, so remove it before remembering the new one.
+		if
+			let previous = defaults.string(forKey: Self.pendingCleanupKey),
+			previous != uuid,
+			let record = Storage.shared.getSignedApp(uuid: previous)
+		{
+			Storage.shared.deleteApp(for: record)
+		}
+
+		defaults.set(uuid, forKey: Self.pendingCleanupKey)
+	}
+
+	/// Removes the signed copy that a previous update used to install itself.
+	/// Skipped while an install is on screen: the installer may still be
+	/// copying the app out of that directory.
+	private func _cleanUpPendingSignedCopy() {
+		guard stage == .idle, !_isInstalling, appToInstall == nil else { return }
+
+		let defaults = UserDefaults.standard
+		guard let uuid = defaults.string(forKey: Self.pendingCleanupKey) else { return }
+
+		if let record = Storage.shared.getSignedApp(uuid: uuid) {
+			Storage.shared.deleteApp(for: record)
+		}
+		defaults.removeObject(forKey: Self.pendingCleanupKey)
+	}
+
 	private func _cleanUp(downloadedIPA: URL?, unsignedUUID: String?) {
 		if let downloadedIPA {
 			try? FileManager.default.removeItem(at: downloadedIPA)
@@ -408,12 +508,10 @@ private struct GitHubRelease: Decodable {
 	struct Asset: Decodable {
 		let name: String
 		let browserDownloadURL: URL
-		let size: Int64?
 
 		enum CodingKeys: String, CodingKey {
 			case name
 			case browserDownloadURL = "browser_download_url"
-			case size
 		}
 	}
 
