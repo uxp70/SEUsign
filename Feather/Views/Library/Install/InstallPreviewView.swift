@@ -21,6 +21,8 @@ struct InstallPreviewView: View {
 	@State private var _isWebviewPresenting = false
 	@State private var progressTask: Task<Void, Never>?
 	@State private var _stallTask: Task<Void, Never>?
+	@State private var _didConfirmRevokedCertificate = false
+	@State private var _isRevokedWarningPresented = false
 	
 	var app: AppInfoPresentable
 	@StateObject var viewModel: InstallerStatusViewModel
@@ -105,6 +107,18 @@ struct InstallPreviewView: View {
 			BackgroundAudioManager.shared.stop()
 			#endif
 		}
+		.alert(
+			.localized("Certificate Is Revoked"),
+			isPresented: $_isRevokedWarningPresented
+		) {
+			Button(.localized("Cancel"), role: .cancel) { dismiss() }
+			Button(.localized("Install Anyway"), role: .destructive) {
+				_didConfirmRevokedCertificate = true
+				_install()
+			}
+		} message: {
+			Text(.localized("The certificate that signed this app is marked as revoked, so iOS may refuse to open it and show “Unable to Verify App”. Some devices still open it, for example when a DNS filter blocks Apple's revocation check."))
+		}
 	}
 	
 	@ViewBuilder
@@ -139,6 +153,18 @@ struct InstallPreviewView: View {
 				title: .localized("Install"),
 				message: .localized("You cannot update ‘%@‘ with itself, please use an alternative tool to update it.", arguments: Bundle.main.name)
 			)
+			return
+		}
+		
+		// A revoked certificate can still work on a device that cannot reach
+		// Apple's revocation check, so only warn here and let the install
+		// continue when the user says so.
+		if
+			!isSharing,
+			!_didConfirmRevokedCertificate,
+			Storage.shared.getCertificate(from: app)?.revoked == true
+		{
+			_isRevokedWarningPresented = true
 			return
 		}
 		

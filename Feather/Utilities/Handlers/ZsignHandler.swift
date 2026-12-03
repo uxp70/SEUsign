@@ -44,12 +44,11 @@ final class ZsignHandler {
 			throw SigningFileHandlerError.missingCertifcate
 		}
 		
-		// A revoked or expired certificate still signs an IPA, but iOS will never
-		// let the user open it ("Unable to Verify App"), so stop here with an
-		// actionable error instead of handing back a dead app.
-		guard !cert.revoked else {
-			throw ZsignCertificateError.revoked
-		}
+		// A revoked certificate still signs an IPA. iOS may refuse to open the
+		// result ("Unable to Verify App"), but it can work on a device that
+		// cannot reach Apple's revocation check, so the UI warns and lets the
+		// user continue instead of blocking here. An expired provisioning
+		// profile, however, can never install.
 		if let expiration = cert.expiration, expiration <= Date() {
 			throw ZsignCertificateError.expired
 		}
@@ -86,13 +85,10 @@ final class ZsignHandler {
 
 // MARK: - Errors
 enum ZsignCertificateError: LocalizedError {
-	case revoked
 	case expired
 	
 	var errorDescription: String? {
 		switch self {
-		case .revoked:
-			"This certificate has been revoked by Apple, so apps signed with it will never open (iOS shows “Unable to Verify App”). Import a working certificate, or fetch one from sideloading.net, and try again."
 		case .expired:
 			"This certificate has expired, so apps signed with it will not open. Import a working certificate and try again."
 		}

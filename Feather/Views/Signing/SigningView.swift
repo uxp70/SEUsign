@@ -195,6 +195,12 @@ extension SigningView {
 						cert: cert
 					)
 				}
+				
+				if cert.revoked {
+					Text(.localized("This certificate is marked as revoked. You can still sign, but iOS may refuse to open the app (“Unable to Verify App”). A device that cannot reach Apple’s revocation check may still open it."))
+						.font(.footnote)
+						.foregroundColor(.orange)
+				}
 			} else {
 				Text(.localized("No Certificate"))
 					.font(.footnote)

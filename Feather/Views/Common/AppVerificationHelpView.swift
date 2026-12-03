@@ -36,7 +36,7 @@ struct AppVerificationHelpView: View {
 		if certificate.revoked {
 			return (
 				String.localized("This certificate is revoked"),
-				String.localized("Apple revoked the certificate that signed this app, and iOS will not launch it. Import a working certificate and sign the app again."),
+				String.localized("Apple revoked the certificate that signed this app, and iOS will usually not launch it. Signing again with a working certificate is the reliable fix."),
 				.red,
 				"xmark.seal.fill"
 			)
@@ -111,7 +111,7 @@ struct AppVerificationHelpView: View {
 					_step(
 						"4",
 						title: String.localized("Sign again with a working certificate"),
-						detail: String.localized("A revoked or expired certificate can never be trusted again. Import a working certificate and sign the app once more.")
+						detail: String.localized("A revoked certificate cannot be relied on to open, and an expired certificate cannot be used at all. Signing again with a working certificate is the reliable fix.")
 					)
 				} header: {
 					Text(String.localized("Steps"))

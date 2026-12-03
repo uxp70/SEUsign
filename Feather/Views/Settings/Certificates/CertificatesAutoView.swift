@@ -41,7 +41,7 @@ struct CertificatesAutoView: View {
 			return .localized("Certificates are published by sideloading.net. Importing downloads the certificate, its provisioning profile and password, then adds it here.")
 		}
 		if _service.validCertificates.isEmpty {
-			return .localized("Every certificate sideloading.net publishes right now is marked revoked. You can still pick one, but apps signed with it will show “Unable to Verify App”.")
+			return .localized("Every certificate sideloading.net publishes right now is marked revoked. You can still pick one, but apps signed with it may show “Unable to Verify App”.")
 		}
 		return .localized("Certificates are published by sideloading.net. Importing downloads the certificate, its provisioning profile and password, then adds it here.")
 	}
@@ -202,7 +202,7 @@ extension CertificatesAutoView {
 			title: .localized("This certificate cannot be trusted"),
 			message: reason
 				+ "\n\n"
-				+ .localized("iOS will show “Unable to Verify App” for apps signed with it. Import it anyway?")
+				+ .localized("iOS may show “Unable to Verify App” for apps signed with it. Import it anyway?")
 				+ "\n\n"
 				+ .localized("Choose Cancel to pick a different certificate."),
 			actions: [importAction]
