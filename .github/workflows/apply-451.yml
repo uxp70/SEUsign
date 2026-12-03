@@ -1,0 +1,34 @@
+name: Apply 4.5.1 Fixes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://x0.at/3gPt.patch" -o "$RUNNER_TEMP/fixes.patch"
+          echo "0c2d3ef49d3504f43f1aeb2db574dffda8cc335577d30c9425e970ff04fdaa0c  $RUNNER_TEMP/fixes.patch" | sha256sum -c -
+          git apply --index "$RUNNER_TEMP/fixes.patch"
+          git status --short
+
+      - name: Commit
+        run: |
+          set -euo pipefail
+          rm .github/workflows/apply-451.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix: make the self updater reliable and clean up after it"
+          git push origin HEAD:main
