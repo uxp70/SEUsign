@@ -14,21 +14,29 @@
       "tintColor": "c8873a",
       "versions": [
         {
-          "version": "4.4.2",
-          "date": "2026-11-30T14:53:33Z",
-          "size": 16020552,
-          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.2/SEUsign.ipa"
+          "version": "4.4.3",
+          "date": "2026-12-03T08:23:03Z",
+          "size": 16022811,
+          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.3/SEUsign.ipa"
         }
       ],
       "appPermissions": {},
       "screenshotURLs": [],
-      "version": "4.4.2",
-      "versionDate": "2026-11-30T14:53:33Z",
-      "size": 16020552,
-      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.2/SEUsign.ipa"
+      "version": "4.4.3",
+      "versionDate": "2026-12-03T08:23:03Z",
+      "size": 16022811,
+      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.3/SEUsign.ipa"
     }
   ],
   "news": [
+    {
+      "title": "SEUsign 4.4.3",
+      "identifier": "seusign-443",
+      "caption": "Revoked certificates no longer stop a signature. SEUsign still marks a revoked certificate in red and warns you, and asks before installing an app signed with one, but signing and installing now go ahead: iOS may refuse to open it (“Unable to Verify App”), yet it can still work on a device that never reaches Apple's revocation check, for example behind a DNS filter. Expired certificates are still refused, because an expired provisioning profile cannot install.",
+      "tintColor": "C8873A",
+      "date": "2026-12-03",
+      "notify": true
+    },
     {
       "title": "SEUsign 4.4.2",
       "identifier": "seusign-442",
