@@ -14,21 +14,29 @@
       "tintColor": "c8873a",
       "versions": [
         {
-          "version": "4.4.3",
-          "date": "2026-12-03T08:23:03Z",
-          "size": 16022811,
-          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.3/SEUsign.ipa"
+          "version": "4.5.0",
+          "date": "2026-12-03T10:17:19Z",
+          "size": 16053950,
+          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.5.0/SEUsign.ipa"
         }
       ],
       "appPermissions": {},
       "screenshotURLs": [],
-      "version": "4.4.3",
-      "versionDate": "2026-12-03T08:23:03Z",
-      "size": 16022811,
-      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.4.3/SEUsign.ipa"
+      "version": "4.5.0",
+      "versionDate": "2026-12-03T10:17:19Z",
+      "size": 16053950,
+      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.5.0/SEUsign.ipa"
     }
   ],
   "news": [
+    {
+      "title": "SEUsign 4.5.0",
+      "identifier": "seusign-450",
+      "caption": "SEUsign can now update itself. When a newer release is out it asks whether to install it, downloads and signs it with the certificate that signed the copy on your device, and keeps the same bundle identifier, so iOS installs it over the app you already have. You no longer have to import and sign every new version by hand. Import your certificate once and future updates are one tap.",
+      "tintColor": "C8873A",
+      "date": "2026-12-03",
+      "notify": true
+    },
     {
       "title": "SEUsign 4.4.3",
       "identifier": "seusign-443",
