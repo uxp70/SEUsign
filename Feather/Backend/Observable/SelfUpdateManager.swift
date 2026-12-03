@@ -245,7 +245,9 @@ final class SelfUpdateManager: ObservableObject {
 
 			try _verifyReplacement(with: signed)
 
-			_rememberSignedCopy(signed.uuid)
+			if let signedUUID = signed.uuid {
+				_rememberSignedCopy(signedUUID)
+			}
 			appToInstall = AnyApp(base: signed)
 		} catch {
 			let retry = UIAlertAction(title: .localized("Try Again"), style: .default) { [weak self] _ in

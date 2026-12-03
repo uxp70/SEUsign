@@ -30,8 +30,10 @@ struct SelfUpdatePresenter: ViewModifier {
 			}
 			.onChange(of: _scenePhase) { phase in
 				guard phase == .active else { return }
-				_manager.presentPendingUpdatePrompt()
-				Task { await _manager.checkIfNeeded() }
+				Task { @MainActor in
+					_manager.presentPendingUpdatePrompt()
+					await _manager.checkIfNeeded()
+				}
 			}
 	}
 
