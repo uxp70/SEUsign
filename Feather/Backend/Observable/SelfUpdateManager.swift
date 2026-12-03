@@ -52,6 +52,16 @@ final class SelfUpdateManager: ObservableObject {
 	private static let lastCheckKey = "seusign.selfUpdate.lastCheckDate"
 	private static let checkInterval: TimeInterval = 60 * 60 * 12
 
+	/// The releases are iOS packages; the Mac Catalyst build has its own zip
+	/// and cannot install them.
+	private static var isSupportedPlatform: Bool {
+#if targetEnvironment(macCatalyst)
+		false
+#else
+		true
+#endif
+	}
+
 	private var _isInstalling = false
 	private var _dismissedVersion: String?
 
@@ -75,6 +85,7 @@ final class SelfUpdateManager: ObservableObject {
 	}
 
 	func check() async {
+		guard Self.isSupportedPlatform else { return }
 		guard !isChecking, !_isInstalling, stage == .idle else { return }
 
 		isChecking = true
@@ -147,6 +158,7 @@ final class SelfUpdateManager: ObservableObject {
 	// MARK: - Installing
 
 	func install(_ update: AvailableUpdate? = nil) async {
+		guard Self.isSupportedPlatform else { return }
 		guard let update = update ?? availableUpdate, !_isInstalling else { return }
 		guard let certificate = _certificateForUpdate() else { return }
 
