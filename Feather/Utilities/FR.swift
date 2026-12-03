@@ -52,24 +52,49 @@ enum FR {
 		completion: @escaping (Error?) -> Void
 	) {
 		Task.detached {
-			let handler = SigningHandler(app: app, options: options)
-			handler.appCertificate = certificate
-			handler.appIcon = icon
-			
 			do {
-				try await handler.copy()
-				try await handler.modify()
-				try? await handler.clean()
+				_ = try await signPackageFile(
+					app,
+					using: options,
+					icon: icon,
+					certificate: certificate
+				)
 				await MainActor.run {
 					completion(nil)
 				}
 			} catch {
-				try? await handler.clean()
 				await MainActor.run {
 					completion(error)
 				}
 			}
 		}
+	}
+	
+	/// Signs an app and returns the `Signed` library entry it created. The
+	/// self updater needs that entry to hand the result to the installer.
+	static func signPackageFile(
+		_ app: AppInfoPresentable,
+		using options: Options,
+		icon: UIImage?,
+		certificate: CertificatePair?
+	) async throws -> Signed {
+		let handler = SigningHandler(app: app, options: options)
+		handler.appCertificate = certificate
+		handler.appIcon = icon
+		
+		do {
+			try await handler.copy()
+			try await handler.modify()
+			try? await handler.clean()
+		} catch {
+			try? await handler.clean()
+			throw error
+		}
+		
+		guard let signed = Storage.shared.getSignedApp(uuid: handler.uuid) else {
+			throw SigningFileHandlerError.appNotFound
+		}
+		return signed
 	}
 	
 	static func handleCertificateFiles(

@@ -1,0 +1,459 @@
+//
+//  SelfUpdateManager.swift
+//  Feather
+//
+//  Checks the app's own repository for a newer SEUsign build, re-signs it
+//  with the certificate that signed the copy on this device, and hands it to
+//  the regular install screen so iOS shows its normal install prompt.
+//
+
+import Foundation
+import Combine
+import UIKit
+import CoreData
+import NimbleExtensions
+import OSLog
+
+@MainActor
+final class SelfUpdateManager: ObservableObject {
+	static let shared = SelfUpdateManager()
+
+	struct AvailableUpdate: Identifiable, Equatable {
+		var id: String { version }
+		let version: String
+		/// The bundle identifier the repository publishes, which is the
+		/// original SEUsign identifier even when this copy was signed with a
+		/// PPQ suffix.
+		let bundleIdentifier: String
+		let downloadURL: URL
+		let size: Int64?
+	}
+
+	enum Stage: Equatable {
+		case idle
+		case downloading
+		case preparing
+	}
+
+	/// Set when a newer version is published in the app's own repository.
+	@Published private(set) var availableUpdate: AvailableUpdate?
+	/// Set while the update is being downloaded and signed.
+	@Published private(set) var stage: Stage = .idle
+	@Published private(set) var isChecking = false
+	/// The signed update, handed to `InstallPreviewView` by the root view.
+	@Published var appToInstall: AnyApp?
+
+	private static let releaseAPIURL = URL(
+		string: "https://api.github.com/repos/uxp70/SEUsign/releases/latest"
+	)!
+	/// The identifier the releases are built with. A copy signed with PPQ
+	/// protection carries a suffix on top of it.
+	private static let canonicalBundleIdentifier = "thewonderofyou.Feather"
+	private static let lastCheckKey = "seusign.selfUpdate.lastCheckDate"
+	private static let checkInterval: TimeInterval = 60 * 60 * 12
+
+	private var _isInstalling = false
+	private var _dismissedVersion: String?
+
+	var currentVersion: String { Bundle.main.version }
+
+	private init() {}
+
+	// MARK: - Checking
+
+	/// Checks at most once every 12 hours, so a normal launch does not hit
+	/// the network every time the app comes back to the foreground.
+	func checkIfNeeded() async {
+		if
+			let lastCheck = UserDefaults.standard.object(forKey: Self.lastCheckKey) as? Date,
+			Date().timeIntervalSince(lastCheck) < Self.checkInterval
+		{
+			return
+		}
+
+		await check()
+	}
+
+	func check() async {
+		guard !isChecking, !_isInstalling, stage == .idle else { return }
+
+		isChecking = true
+		defer {
+			isChecking = false
+			UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
+		}
+
+		guard
+			let release = await _fetchLatestRelease(),
+			let asset = release.ipaAsset,
+			release.version.compare(currentVersion, options: .numeric) == .orderedDescending,
+			release.version != _dismissedVersion
+		else {
+			return
+		}
+
+		availableUpdate = AvailableUpdate(
+			version: release.version,
+			bundleIdentifier: Self.canonicalBundleIdentifier,
+			downloadURL: asset.browserDownloadURL,
+			size: asset.size
+		)
+		_presentUpdatePrompt()
+	}
+
+	private func _fetchLatestRelease() async -> GitHubRelease? {
+		var request = URLRequest(url: Self.releaseAPIURL)
+		request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+		request.timeoutInterval = 20
+
+		do {
+			let (data, response) = try await URLSession.shared.data(for: request)
+			guard
+				let response = response as? HTTPURLResponse,
+				response.statusCode == 200
+			else {
+				return nil
+			}
+			return try JSONDecoder().decode(GitHubRelease.self, from: data)
+		} catch {
+			Logger.misc.error("Self update check failed: \(error.localizedDescription)")
+			return nil
+		}
+	}
+
+	private func _presentUpdatePrompt() {
+		guard let update = availableUpdate else { return }
+
+		let install = UIAlertAction(title: .localized("Install"), style: .default) { [weak self] _ in
+			Task { @MainActor in
+				await self?.install(update)
+			}
+		}
+		let later = UIAlertAction(title: .localized("Later"), style: .cancel) { [weak self] _ in
+			self?._dismissedVersion = update.version
+			self?.availableUpdate = nil
+		}
+
+		UIAlertController.showAlert(
+			title: .localized("Update Available"),
+			message: .localized(
+				"SEUsign %@ is available. Install it now? It keeps the same bundle identifier and is signed with the certificate that signed this copy, so iOS installs it over the app you have. SEUsign closes while iOS installs it.",
+				arguments: update.version
+			),
+			actions: [install, later]
+		)
+	}
+
+	// MARK: - Installing
+
+	func install(_ update: AvailableUpdate? = nil) async {
+		guard let update = update ?? availableUpdate, !_isInstalling else { return }
+		guard let certificate = _certificateForUpdate() else { return }
+
+		_isInstalling = true
+		availableUpdate = nil
+		stage = .downloading
+
+		var downloadedIPA: URL?
+		var unsignedUUID: String?
+
+		do {
+			let ipa = try await _download(update.downloadURL)
+			downloadedIPA = ipa
+
+			stage = .preparing
+			let package = try await _preparePackage(
+				at: ipa,
+				publishedIdentifier: update.bundleIdentifier
+			)
+			unsignedUUID = package.uuid
+
+			let signed = try await FR.signPackageFile(
+				package,
+				using: _signingOptions(),
+				icon: nil,
+				certificate: certificate
+			)
+
+			try _verifyReplacement(with: signed)
+
+			_cleanUp(downloadedIPA: downloadedIPA, unsignedUUID: unsignedUUID)
+			stage = .idle
+			_isInstalling = false
+			appToInstall = AnyApp(base: signed)
+		} catch {
+			_cleanUp(downloadedIPA: downloadedIPA, unsignedUUID: unsignedUUID)
+			stage = .idle
+			_isInstalling = false
+
+			let retry = UIAlertAction(title: .localized("Try Again"), style: .default) { [weak self] _ in
+				Task { @MainActor in
+					await self?.install(update)
+				}
+			}
+			UIAlertController.showAlertWithCancel(
+				title: .localized("Update Failed"),
+				message: error.localizedDescription,
+				style: .alert,
+				actions: [retry]
+			)
+		}
+	}
+
+	private func _download(_ url: URL) async throws -> URL {
+		let (temporaryURL, response) = try await URLSession.shared.download(from: url)
+
+		guard
+			let response = response as? HTTPURLResponse,
+			(200..<300).contains(response.statusCode)
+		else {
+			throw SelfUpdateError.downloadFailed
+		}
+
+		let destination = FileManager.default.temporaryDirectory
+			.appendingPathComponent("SEUsignUpdate-\(UUID().uuidString).ipa")
+
+		try? FileManager.default.removeItem(at: destination)
+		try FileManager.default.moveItem(at: temporaryURL, to: destination)
+		return destination
+	}
+
+	private func _preparePackage(
+		at ipaURL: URL,
+		publishedIdentifier: String
+	) async throws -> SelfUpdatePackage {
+		let handler = AppFileHandler(file: ipaURL)
+
+		do {
+			try await handler.copy()
+			try await handler.extract()
+			try await handler.move()
+		} catch {
+			try? await handler.clean()
+			try? FileManager.default.removeItem(at: FileManager.default.unsigned(handler.uuid))
+			throw error
+		}
+
+		try? await handler.clean()
+
+		guard
+			let appURL = FileManager.default.getPath(
+				in: FileManager.default.unsigned(handler.uuid),
+				for: "app"
+			),
+			let bundle = Bundle(url: appURL),
+			let identifier = bundle.bundleIdentifier,
+			let currentIdentifier = Bundle.main.bundleIdentifier
+		else {
+			try? FileManager.default.removeItem(at: FileManager.default.unsigned(handler.uuid))
+			throw SelfUpdateError.invalidPackage
+		}
+
+		// The downloaded file has to be the app that is running. Without this
+		// a broken or malicious repository could make the updater install a
+		// different app over SEUsign. The published identifier is accepted
+		// too, because a PPQ protected copy carries a suffix on top of it.
+		let isCurrent = identifier.caseInsensitiveCompare(currentIdentifier) == .orderedSame
+		let isPublished = identifier.caseInsensitiveCompare(publishedIdentifier) == .orderedSame
+		guard isCurrent || isPublished else {
+			try? FileManager.default.removeItem(at: FileManager.default.unsigned(handler.uuid))
+			throw SelfUpdateError.wrongBundle
+		}
+
+		return SelfUpdatePackage(
+			name: Bundle.main.name,
+			version: bundle.version,
+			identifier: identifier,
+			date: Date(),
+			icon: bundle.iconFileName,
+			uuid: handler.uuid,
+			source: nil,
+			isSigned: false
+		)
+	}
+
+	private func _signingOptions() -> Options {
+		var options = Options.defaultOptions
+
+		// Keep the identity of the installed app: an update must land on the
+		// same bundle identifier, and PPQ protection must not add a suffix
+		// that would install a second copy next to it.
+		options.appIdentifier = Bundle.main.bundleIdentifier
+		options.appName = Bundle.main.name
+		options.ppqProtection = false
+		options.signingOption = .default
+		options.post_installAppAfterSigned = false
+		options.post_deleteAppAfterSigned = false
+
+		return options
+	}
+
+	/// The certificate that signed the copy on this device is the only one
+	/// iOS accepts for an update. The app bundle's own provisioning profile
+	/// records it, so match that first, then fall back to the profile's team,
+	/// then to whichever certificate the user signs with.
+	private func _certificateForUpdate() -> CertificatePair? {
+		let certificates = Storage.shared.getAllCertificates()
+
+		guard !certificates.isEmpty else {
+			_showNoCertificate()
+			return nil
+		}
+
+		let profile = _embeddedProfile()
+
+		let match: CertificatePair? = {
+			if let profile {
+				if let exact = certificates.first(where: {
+					Storage.shared.getProvisionFileDecoded(for: $0)?.UUID == profile.UUID
+				}) {
+					return exact
+				}
+
+				if
+					let team = profile.TeamIdentifier.first,
+					let sameTeam = certificates.first(where: {
+						Storage.shared.getProvisionFileDecoded(for: $0)?.TeamIdentifier.first == team
+					})
+				{
+					return sameTeam
+				}
+			}
+
+			let selected = UserDefaults.standard.integer(forKey: "seusign.selectedCert")
+			if certificates.indices.contains(selected) {
+				return certificates[selected]
+			}
+
+			return nil
+		}()
+
+		guard let match = match ?? certificates.first else {
+			_showNoCertificate()
+			return nil
+		}
+
+		if let expiration = match.expiration, expiration <= Date() {
+			UIAlertController.showAlertWithOk(
+				title: .localized("Certificate Expired"),
+				message: .localized("The certificate that would sign this update has expired, so iOS would refuse to install it. Import a valid certificate in Settings › Certificates and try again.")
+			)
+			return nil
+		}
+
+		return match
+	}
+
+	private func _embeddedProfile() -> Certificate? {
+		guard
+			let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+			let profile = CertificateReader(url).decoded
+		else {
+			return nil
+		}
+		return profile
+	}
+
+	/// iOS only installs an update that is signed for the same team as the
+	/// installed app. Say so before the install prompt instead of letting
+	/// iOS fall over it silently.
+	private func _verifyReplacement(with signed: Signed) throws {
+		guard
+			let currentProfile = _embeddedProfile(),
+			let certificate = Storage.shared.getCertificate(from: signed),
+			let newProfile = Storage.shared.getProvisionFileDecoded(for: certificate),
+			let currentTeam = currentProfile.TeamIdentifier.first,
+			let newTeam = newProfile.TeamIdentifier.first
+		else {
+			return
+		}
+
+		guard newTeam == currentTeam else {
+			Storage.shared.deleteApp(for: signed)
+			throw SelfUpdateError.differentTeam
+		}
+	}
+
+	private func _showNoCertificate() {
+		UIAlertController.showAlertWithOk(
+			title: .localized("No Certificate"),
+			message: .localized("SEUsign signs an update with the certificate that signed the copy on this device, because iOS only accepts an update from the same team. Import that certificate in Settings › Certificates, then try again.")
+		)
+	}
+
+	private func _cleanUp(downloadedIPA: URL?, unsignedUUID: String?) {
+		if let downloadedIPA {
+			try? FileManager.default.removeItem(at: downloadedIPA)
+		}
+		if let unsignedUUID {
+			try? FileManager.default.removeItem(at: FileManager.default.unsigned(unsignedUUID))
+		}
+	}
+}
+
+// MARK: - Models
+private struct GitHubRelease: Decodable {
+	struct Asset: Decodable {
+		let name: String
+		let browserDownloadURL: URL
+		let size: Int64?
+
+		enum CodingKeys: String, CodingKey {
+			case name
+			case browserDownloadURL = "browser_download_url"
+			case size
+		}
+	}
+
+	let tagName: String
+	let assets: [Asset]
+
+	enum CodingKeys: String, CodingKey {
+		case tagName = "tag_name"
+		case assets
+	}
+
+	var version: String {
+		tagName.hasPrefix("v") ? String(tagName.dropFirst()) : tagName
+	}
+
+	var ipaAsset: Asset? {
+		assets.first(where: {
+			$0.name.lowercased().hasSuffix(".ipa") &&
+			$0.name.localizedCaseInsensitiveContains("SEUsign")
+		}) ?? assets.first(where: {
+			$0.name.lowercased().hasSuffix(".ipa")
+		})
+	}
+}
+
+private struct SelfUpdatePackage: AppInfoPresentable {
+	var name: String?
+	var version: String?
+	var identifier: String?
+	var date: Date?
+	var icon: String?
+	var uuid: String?
+	var source: URL?
+	var isSigned: Bool
+}
+
+private enum SelfUpdateError: LocalizedError {
+	case downloadFailed
+	case invalidPackage
+	case wrongBundle
+	case differentTeam
+
+	var errorDescription: String? {
+		switch self {
+		case .downloadFailed:
+			"The update could not be downloaded. Check your connection and try again."
+		case .invalidPackage:
+			"The downloaded update is not a valid app package."
+		case .wrongBundle:
+			"The downloaded file is not SEUsign. The update was cancelled so it cannot replace this app."
+		case .differentTeam:
+			"iOS only installs an update signed by the same team as the app you have. The certificate in Settings does not match the one that signed this copy, so the update was not installed."
+		}
+	}
+}

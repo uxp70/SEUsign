@@ -29,10 +29,14 @@ struct InstallPreviewView: View {
 	@StateObject var installer: ServerInstaller
 	
 	@State var isSharing: Bool
+	/// The self updater installs a new copy of the running app on purpose, so
+	/// the "cannot update with itself" guard does not apply to it.
+	@State var isSelfUpdate: Bool
 	
-	init(app: AppInfoPresentable, isSharing: Bool = false) {
+	init(app: AppInfoPresentable, isSharing: Bool = false, isSelfUpdate: Bool = false) {
 		self.app = app
 		self.isSharing = isSharing
+		self.isSelfUpdate = isSelfUpdate
 		let viewModel = InstallerStatusViewModel(isIdevice: UserDefaults.standard.integer(forKey: "SEUsign.installationMethod") == 1)
 		self._viewModel = StateObject(wrappedValue: viewModel)
 		self._installer = StateObject(wrappedValue: ServerInstaller(app: app, viewModel: viewModel))
@@ -148,7 +152,7 @@ struct InstallPreviewView: View {
 	}
 	
 	private func _install() {
-		guard isSharing || app.identifier != Bundle.main.bundleIdentifier! || _installationMethod == 1 else {
+		guard isSharing || isSelfUpdate || app.identifier != Bundle.main.bundleIdentifier! || _installationMethod == 1 else {
 			UIAlertController.showAlertWithOk(
 				title: .localized("Install"),
 				message: .localized("You cannot update ‘%@‘ with itself, please use an alternative tool to update it.", arguments: Bundle.main.name)

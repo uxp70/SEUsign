@@ -29,6 +29,9 @@ final class SigningHandler: NSObject {
 	var appIcon: UIImage?
 	var appCertificate: CertificatePair?
 	
+	/// The UUID of the signed library entry this handler creates.
+	var uuid: String { _uuid }
+	
 	init(app: AppInfoPresentable, options: Options = OptionsManager.shared.options) {
 		self._app = app
 		self._options = options

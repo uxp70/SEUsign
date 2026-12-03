@@ -10,6 +10,13 @@ import UIKit.UIImpactFeedbackGenerator
 
 // MARK: - Class extension: Signed Apps
 extension Storage {
+	func getSignedApp(uuid: String) -> Signed? {
+		let fetchRequest: NSFetchRequest<Signed> = Signed.fetchRequest()
+		fetchRequest.predicate = NSPredicate(format: "uuid == %@", uuid)
+		fetchRequest.fetchLimit = 1
+		return try? context.fetch(fetchRequest).first
+	}
+	
 	func addSigned(
 		uuid: String,
 		source: URL? = nil,
