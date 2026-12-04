@@ -9,6 +9,7 @@
 
 import Foundation
 import Combine
+import Security
 import UIKit
 import CoreData
 import NimbleExtensions
@@ -324,7 +325,8 @@ final class SelfUpdateManager: ObservableObject {
 	func install(_ update: AvailableUpdate? = nil) async {
 		guard Self.isSupportedPlatform else { return }
 		guard let update = update ?? availableUpdate, !_isInstalling else { return }
-		guard let certificate = _certificateForUpdate() else { return }
+		guard let identity = _identityForUpdate() else { return }
+		let certificate = identity.certificate
 
 		_isInstalling = true
 		availableUpdate = nil
@@ -354,7 +356,8 @@ final class SelfUpdateManager: ObservableObject {
 				package,
 				using: _signingOptions(),
 				icon: nil,
-				certificate: certificate
+				certificate: certificate,
+				provisionURL: identity.provisionURL
 			)
 
 			try _verifyReplacement(with: signed)
@@ -474,7 +477,13 @@ final class SelfUpdateManager: ObservableObject {
 	/// records it, so match that first, then the profile's team. Only when
 	/// the profile cannot be read does it fall back to the selected
 	/// certificate.
-	private func _certificateForUpdate() -> CertificatePair? {
+	///
+	/// The update is signed with that profile as well, so it keeps the exact
+	/// signing identity iOS has already verified for this app. A different
+	/// certificate or profile is checked by Apple from scratch on first
+	/// launch, which is what makes a fresh install show “Unable to Verify
+	/// App” on a device that blocks those checks.
+	private func _identityForUpdate() -> (certificate: CertificatePair, provisionURL: URL?)? {
 		let certificates = Storage.shared.getAllCertificates()
 
 		guard !certificates.isEmpty else {
@@ -497,17 +506,18 @@ final class SelfUpdateManager: ObservableObject {
 			return nil
 		}
 
-		let profile = _embeddedProfile()
+		let profileURL = _embeddedProfileURL()
+		let profile = profileURL.flatMap { CertificateReader($0).decoded }
 		let match: CertificatePair?
+		var matchedProfileURL: URL?
 
-		if let profile {
+		if let profile, let profileURL {
 			// The profile on the running copy names the certificate iOS will
 			// accept. Without it there is no point in downloading and signing
 			// an update iOS would refuse, so do not fall back to another team.
-			if let exact = usable.first(where: {
-				Storage.shared.getProvisionFileDecoded(for: $0)?.UUID == profile.UUID
-			}) {
+			if let exact = _certificate(matching: profile, among: usable) {
 				match = exact
+				matchedProfileURL = profileURL
 			} else if
 				let team = profile.TeamIdentifier.first,
 				let sameTeam = usable.first(where: {
@@ -538,12 +548,71 @@ final class SelfUpdateManager: ObservableObject {
 			return nil
 		}
 
-		return match
+		return (match, matchedProfileURL)
+	}
+
+	/// Matches the certificate whose own bytes the profile lists. The profile
+	/// stored next to an imported certificate can be replaced or fetched
+	/// again, so its UUID alone does not prove it is the identity that signed
+	/// this copy; the certificate bytes do.
+	private func _certificate(
+		matching profile: Certificate,
+		among usable: [CertificatePair]
+	) -> CertificatePair? {
+		if let leaves = profile.DeveloperCertificates, !leaves.isEmpty {
+			for certificate in usable {
+				if let leaf = _leafCertificate(of: certificate), leaves.contains(leaf) {
+					return certificate
+				}
+			}
+		}
+
+		return usable.first(where: {
+			Storage.shared.getProvisionFileDecoded(for: $0)?.UUID == profile.UUID
+		})
+	}
+
+	/// The DER certificate inside an imported p12, to compare with the ones
+	/// the running copy's profile lists.
+	private func _leafCertificate(of certificate: CertificatePair) -> Data? {
+		guard
+			let url = Storage.shared.getFile(.certificate, from: certificate),
+			let data = try? Data(contentsOf: url)
+		else {
+			return nil
+		}
+
+		var items: CFArray?
+		let options = [
+			kSecImportExportPassphrase as String: certificate.password ?? ""
+		] as CFDictionary
+
+		guard
+			SecPKCS12Import(data as CFData, options, &items) == errSecSuccess,
+			let imported = items as? [[String: Any]],
+			let value = imported.first?[kSecImportItemIdentity as String]
+		else {
+			return nil
+		}
+
+		var leaf: SecCertificate?
+		guard
+			SecIdentityCopyCertificate(value as! SecIdentity, &leaf) == errSecSuccess,
+			let leaf
+		else {
+			return nil
+		}
+
+		return SecCertificateCopyData(leaf) as Data
+	}
+
+	private func _embeddedProfileURL() -> URL? {
+		Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision")
 	}
 
 	private func _embeddedProfile() -> Certificate? {
 		guard
-			let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+			let url = _embeddedProfileURL(),
 			let profile = CertificateReader(url).decoded
 		else {
 			return nil

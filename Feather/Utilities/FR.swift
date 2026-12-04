@@ -77,13 +77,15 @@ enum FR {
 		_ app: AppInfoPresentable,
 		using options: Options,
 		icon: UIImage?,
-		certificate: CertificatePair?
+		certificate: CertificatePair?,
+		provisionURL: URL? = nil
 	) async throws -> Signed {
 		let uuid = try await _signPackage(
 			app,
 			using: options,
 			icon: icon,
-			certificate: certificate
+			certificate: certificate,
+			provisionURL: provisionURL
 		)
 
 		// The library belongs to the main context, so the self updater reads
@@ -101,10 +103,12 @@ enum FR {
 		_ app: AppInfoPresentable,
 		using options: Options,
 		icon: UIImage?,
-		certificate: CertificatePair?
+		certificate: CertificatePair?,
+		provisionURL: URL? = nil
 	) async throws -> String {
 		let handler = SigningHandler(app: app, options: options)
 		handler.appCertificate = certificate
+		handler.appProvisionFile = provisionURL
 		handler.appIcon = icon
 		
 		do {

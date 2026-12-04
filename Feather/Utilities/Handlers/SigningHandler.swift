@@ -28,6 +28,10 @@ final class SigningHandler: NSObject {
 	// throw an error
 	var appIcon: UIImage?
 	var appCertificate: CertificatePair?
+	/// A profile to sign with instead of the one stored next to the
+	/// certificate. The self updater passes the profile of the installed copy
+	/// so the update keeps the same signing identity iOS already verified.
+	var appProvisionFile: URL?
 	
 	/// The UUID of the signed library entry this handler creates.
 	var uuid: String { _uuid }
@@ -110,7 +114,12 @@ final class SigningHandler: NSObject {
 			try await _mergeEntitlements(for: movedAppPath, with: _options)
 		}
 		
-		let handler = ZsignHandler(appUrl: movedAppPath, options: _options, cert: appCertificate)
+		let handler = ZsignHandler(
+			appUrl: movedAppPath,
+			options: _options,
+			cert: appCertificate,
+			provisionURL: appProvisionFile
+		)
 		try await handler.disinject()
 		
 		if

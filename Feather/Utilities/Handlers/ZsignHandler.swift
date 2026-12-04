@@ -15,15 +15,18 @@ final class ZsignHandler {
 	private var _appUrl: URL
 	private var _options: Options
 	private var _certificate: CertificatePair?
+	private var _provisionURL: URL?
 	
 	init(
 		appUrl: URL,
 		options: Options = OptionsManager.shared.options,
-		cert: CertificatePair? = nil
+		cert: CertificatePair? = nil,
+		provisionURL: URL? = nil
 	) {
 		self._appUrl = appUrl
 		self._options = options
 		self._certificate = cert
+		self._provisionURL = provisionURL
 	}
 	
 	func disinject() async throws {
@@ -53,9 +56,11 @@ final class ZsignHandler {
 			throw ZsignCertificateError.expired
 		}
 
+		let provision = _provisionURL ?? Storage.shared.getFile(.provision, from: cert)
+
 		let _ = Zsign.sign(
 			appPath: _appUrl.relativePath,
-			provisionPath: Storage.shared.getFile(.provision, from: cert)?.path ?? "",
+			provisionPath: provision?.path ?? "",
 			p12Path: Storage.shared.getFile(.certificate, from: cert)?.path ?? "",
 			p12Password: cert.password ?? "",
 			entitlementsPath: _options.appEntitlementsFile?.path ?? "",
