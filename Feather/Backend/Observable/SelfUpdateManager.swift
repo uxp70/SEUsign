@@ -38,11 +38,18 @@ final class SelfUpdateManager: ObservableObject {
 	/// Set while the update is being downloaded and signed.
 	@Published private(set) var stage: Stage = .idle
 	private(set) var isChecking = false
+	/// True while the Settings check button is running.
+	@Published private(set) var isCheckingForUpdates = false
 	/// The signed update, handed to `InstallPreviewView` by the root view.
 	@Published var appToInstall: AnyApp?
 
 	private static let releaseAPIURL = URL(
 		string: "https://api.github.com/repos/uxp70/SEUsign/releases/latest"
+	)!
+	/// Used when the releases API refuses the request, which it does after a
+	/// few unauthenticated checks from the same address.
+	private static let repositoryURL = URL(
+		string: "https://raw.githubusercontent.com/uxp70/SEUsign/main/app-repo.json"
 	)!
 	/// The identifier the releases are built with. A copy signed with PPQ
 	/// protection carries a suffix on top of it.
@@ -94,18 +101,29 @@ final class SelfUpdateManager: ObservableObject {
 
 		isChecking = true
 		var didPrompt = false
+		var didCheck = false
 		defer {
 			isChecking = false
 			// If an update was found but a sheet kept the prompt from
 			// appearing, leave the check unthrottled so returning to the app
-			// can ask again instead of waiting another 12 hours.
-			if didPrompt || availableUpdate == nil {
+			// can ask again instead of waiting another 12 hours. A check that
+			// never reached the server does not count, so the next launch
+			// tries again.
+			if didCheck, didPrompt || availableUpdate == nil {
 				UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
 			}
 		}
 
+		let release: GitHubRelease
+		do {
+			release = try await _fetchLatestRelease()
+			didCheck = true
+		} catch {
+			Logger.misc.error("Self update check failed: \(error.localizedDescription)")
+			return
+		}
+
 		guard
-			let release = await _fetchLatestRelease(),
 			let asset = release.ipaAsset,
 			release.version.compare(currentVersion, options: .numeric) == .orderedDescending,
 			release.version != _dismissedVersion
@@ -121,30 +139,126 @@ final class SelfUpdateManager: ObservableObject {
 		didPrompt = _presentUpdatePrompt()
 	}
 
+	/// Runs an unthrottled check and says what happened, for the Settings
+	/// button. Bypasses the 12 hour limit and an earlier "Later".
+	func checkForUpdatesManually() async {
+		guard Self.isSupportedPlatform else {
+			UIAlertController.showAlertWithOk(
+				title: .localized("Updates Unavailable"),
+				message: .localized("The Mac Catalyst build uses its own zip and cannot install the iOS update.")
+			)
+			return
+		}
+
+		guard !isChecking, !isCheckingForUpdates, !_isInstalling, stage == .idle else { return }
+
+		isCheckingForUpdates = true
+		isChecking = true
+		_cleanUpPendingSignedCopy()
+		defer {
+			isChecking = false
+			isCheckingForUpdates = false
+		}
+
+		do {
+			let release = try await _fetchLatestRelease()
+
+			guard let asset = release.ipaAsset else {
+				throw SelfUpdateError.noReleaseAsset
+			}
+
+			guard release.version.compare(currentVersion, options: .numeric) == .orderedDescending else {
+				UIAlertController.showAlertWithOk(
+					title: .localized("You're Up to Date"),
+					message: .localized(
+						"SEUsign %@ is the latest version.",
+						arguments: currentVersion
+					)
+				)
+				return
+			}
+
+			_dismissedVersion = nil
+			availableUpdate = AvailableUpdate(
+				version: release.version,
+				bundleIdentifier: Self.canonicalBundleIdentifier,
+				downloadURL: asset.browserDownloadURL
+			)
+
+			if !_presentUpdatePrompt() {
+				UIAlertController.showAlertWithOk(
+					title: .localized("Update Available"),
+					message: .localized(
+						"SEUsign %@ is available. Close any open sheet and check again, or return to the app to install it.",
+						arguments: release.version
+					)
+				)
+			}
+		} catch {
+			Logger.misc.error("Manual self update check failed: \(error.localizedDescription)")
+			UIAlertController.showAlertWithOk(
+				title: .localized("Update Check Failed"),
+				message: error.localizedDescription
+			)
+		}
+	}
+
 	/// Tries again when a check found an update but a sheet was in the way.
 	func presentPendingUpdatePrompt() {
 		guard availableUpdate != nil else { return }
 		_presentUpdatePrompt()
 	}
 
-	private func _fetchLatestRelease() async -> GitHubRelease? {
+	/// The releases API is the first choice; the repository file is the
+	/// fallback because the API refuses unauthenticated clients after a
+	/// handful of checks from the same address.
+	private func _fetchLatestRelease() async throws -> GitHubRelease {
+		do {
+			return try await _fetchGitHubRelease()
+		} catch {
+			Logger.misc.error("Release API failed, trying app-repo.json: \(error.localizedDescription)")
+			return try await _fetchRepositoryRelease()
+		}
+	}
+
+	private func _fetchGitHubRelease() async throws -> GitHubRelease {
 		var request = URLRequest(url: Self.releaseAPIURL)
 		request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
 		request.timeoutInterval = 20
 
-		do {
-			let (data, response) = try await URLSession.shared.data(for: request)
-			guard
-				let response = response as? HTTPURLResponse,
-				response.statusCode == 200
-			else {
-				return nil
-			}
-			return try JSONDecoder().decode(GitHubRelease.self, from: data)
-		} catch {
-			Logger.misc.error("Self update check failed: \(error.localizedDescription)")
-			return nil
+		let (data, response) = try await URLSession.shared.data(for: request)
+		guard let response = response as? HTTPURLResponse else {
+			throw SelfUpdateError.checkFailed(nil)
 		}
+		guard response.statusCode == 200 else {
+			throw SelfUpdateError.checkFailed(response.statusCode)
+		}
+		return try JSONDecoder().decode(GitHubRelease.self, from: data)
+	}
+
+	private func _fetchRepositoryRelease() async throws -> GitHubRelease {
+		var request = URLRequest(url: Self.repositoryURL)
+		request.timeoutInterval = 20
+
+		let (data, response) = try await URLSession.shared.data(for: request)
+		guard
+			let response = response as? HTTPURLResponse,
+			response.statusCode == 200
+		else {
+			throw SelfUpdateError.checkFailed((response as? HTTPURLResponse)?.statusCode)
+		}
+
+		let repository = try JSONDecoder().decode(RepositoryFile.self, from: data)
+		guard let latest = repository.apps.first?.versions.first else {
+			throw SelfUpdateError.noReleaseAsset
+		}
+
+		return GitHubRelease(
+			tagName: latest.version,
+			assets: [
+				GitHubRelease.Asset(name: "SEUsign.ipa", browserDownloadURL: latest.downloadURL)
+			]
+		)
 	}
 
 	@discardableResult
@@ -506,6 +620,19 @@ final class SelfUpdateManager: ObservableObject {
 }
 
 // MARK: - Models
+private struct RepositoryFile: Decodable {
+	struct App: Decodable {
+		let versions: [Version]
+	}
+
+	struct Version: Decodable {
+		let version: String
+		let downloadURL: URL
+	}
+
+	let apps: [App]
+}
+
 private struct GitHubRelease: Decodable {
 	struct Asset: Decodable {
 		let name: String
@@ -551,6 +678,8 @@ private struct SelfUpdatePackage: AppInfoPresentable {
 }
 
 private enum SelfUpdateError: LocalizedError {
+	case checkFailed(Int?)
+	case noReleaseAsset
 	case downloadFailed
 	case invalidPackage
 	case wrongBundle
@@ -558,14 +687,24 @@ private enum SelfUpdateError: LocalizedError {
 
 	var errorDescription: String? {
 		switch self {
+		case .checkFailed(let status):
+			if status == 403 || status == 429 {
+				return "The update check was refused by GitHub (HTTP \(status ?? 0)). This is usually its request limit for unauthenticated clients; try again in a little while."
+			}
+			if let status {
+				return "GitHub returned HTTP \(status) when checking for updates."
+			}
+			return "The update server could not be reached. Check your connection and try again."
+		case .noReleaseAsset:
+			return "The latest release does not contain an iOS package to install."
 		case .downloadFailed:
-			"The update could not be downloaded. Check your connection and try again."
+			return "The update could not be downloaded. Check your connection and try again."
 		case .invalidPackage:
-			"The downloaded update is not a valid app package."
+			return "The downloaded update is not a valid app package."
 		case .wrongBundle:
-			"The downloaded file is not SEUsign. The update was cancelled so it cannot replace this app."
+			return "The downloaded file is not SEUsign. The update was cancelled so it cannot replace this app."
 		case .differentTeam:
-			"iOS only installs an update signed by the same team as the app you have. The certificate in Settings does not match the one that signed this copy, so the update was not installed."
+			return "iOS only installs an update signed by the same team as the app you have. The certificate in Settings does not match the one that signed this copy, so the update was not installed."
 		}
 	}
 }

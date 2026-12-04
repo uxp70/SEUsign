@@ -15,6 +15,7 @@ import IDeviceSwift
 struct SettingsView: View {
 	@AppStorage("seusign.selectedCert") private var _storedSelectedCert: Int = 0
 	@State private var _currentIcon: String? = UIApplication.shared.alternateIconName
+	@ObservedObject private var _selfUpdate = SelfUpdateManager.shared
 	
 	// MARK: Fetch
 	@FetchRequest(
@@ -42,6 +43,8 @@ struct SettingsView: View {
 			Form {
                 
 				_feedback()
+                
+				_updates()
                 
 				Section {
 					NavigationLink(destination: AppearanceView()) {
@@ -124,6 +127,26 @@ extension SettingsView {
 		}
 	}
     
+	@ViewBuilder
+	private func _updates() -> some View {
+		Section {
+			Button {
+				Task { await _selfUpdate.checkForUpdatesManually() }
+			} label: {
+				HStack {
+					Label(.localized("Check for Updates"), systemImage: "arrow.triangle.2.circlepath")
+					Spacer()
+					if _selfUpdate.isCheckingForUpdates {
+						ProgressView()
+					}
+				}
+			}
+			.disabled(_selfUpdate.isCheckingForUpdates)
+		} footer: {
+			Text(.localized("SEUsign %@. Updates are checked when the app opens, at most once every 12 hours.", arguments: Bundle.main.version))
+		}
+	}
+
 	@ViewBuilder
 	private func _directories() -> some View {
 		NBSection(.localized("Misc")) {
