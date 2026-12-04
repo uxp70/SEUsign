@@ -143,7 +143,7 @@ extension SettingsView {
 			}
 			.disabled(_selfUpdate.isCheckingForUpdates)
 		} footer: {
-			Text(.localized("SEUsign %@. Updates are checked when the app opens, at most once every 12 hours.", arguments: Bundle.main.version))
+			Text(verbatim: .localized("SEUsign %@. Updates are checked when the app opens, at most once every 12 hours.", arguments: Bundle.main.version))
 		}
 	}
 
