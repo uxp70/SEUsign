@@ -3,8 +3,6 @@ name: Apply identity fix
 on:
   push:
     branches: [main]
-    paths:
-      - fix454.patch
 
 permissions:
   contents: write
@@ -21,7 +19,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git apply --ignore-whitespace --whitespace=nowarn fix454.patch
+          sed -i '150s/^+/ /' fix454.patch
+          git apply --whitespace=nowarn fix454.patch
           git rm -q fix454.patch .github/workflows/apply-identity.yml
           git add -A
           git commit -m "fix: sign self updates with the exact identity that signed the installed copy"
