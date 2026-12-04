@@ -14,21 +14,29 @@
       "tintColor": "c8873a",
       "versions": [
         {
-          "version": "4.5.3",
-          "date": "2026-12-04T09:05:27Z",
-          "size": 16063708,
-          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.5.3/SEUsign.ipa"
+          "version": "4.5.4",
+          "date": "2026-12-04T16:37:18Z",
+          "size": 16066255,
+          "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.5.4/SEUsign.ipa"
         }
       ],
       "appPermissions": {},
       "screenshotURLs": [],
-      "version": "4.5.3",
-      "versionDate": "2026-12-04T09:05:27Z",
-      "size": 16063708,
-      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.5.3/SEUsign.ipa"
+      "version": "4.5.4",
+      "versionDate": "2026-12-04T16:37:18Z",
+      "size": 16066255,
+      "downloadURL": "https://github.com/uxp70/SEUsign/releases/download/v4.5.4/SEUsign.ipa"
     }
   ],
   "news": [
+    {
+      "title": "SEUsign 4.5.4",
+      "identifier": "seusign-454",
+      "caption": "Self updates now keep the exact signing identity of the copy on your device: the update is signed with the certificate the installed copy's profile lists and with that copy's own provisioning profile, so iOS verifies it the same way it verified the app you already run. A different certificate or profile is checked by Apple from scratch on first launch, which is what shows \u201cUnable to Verify App\u201d on a device that blocks that check with a DNS filter.",
+      "tintColor": "C8873A",
+      "date": "2026-12-04",
+      "notify": true
+    },
     {
       "title": "SEUsign 4.5.1",
       "identifier": "seusign-451",
@@ -40,7 +48,7 @@
     {
       "title": "SEUsign 4.4.3",
       "identifier": "seusign-443",
-      "caption": "Revoked certificates no longer stop a signature. SEUsign still marks a revoked certificate in red and warns you, and asks before installing an app signed with one, but signing and installing now go ahead: iOS may refuse to open it (“Unable to Verify App”), yet it can still work on a device that never reaches Apple's revocation check, for example behind a DNS filter. Expired certificates are still refused, because an expired provisioning profile cannot install.",
+      "caption": "Revoked certificates no longer stop a signature. SEUsign still marks a revoked certificate in red and warns you, and asks before installing an app signed with one, but signing and installing now go ahead: iOS may refuse to open it (\u201cUnable to Verify App\u201d), yet it can still work on a device that never reaches Apple's revocation check, for example behind a DNS filter. Expired certificates are still refused, because an expired provisioning profile cannot install.",
       "tintColor": "C8873A",
       "date": "2026-12-03",
       "notify": true
